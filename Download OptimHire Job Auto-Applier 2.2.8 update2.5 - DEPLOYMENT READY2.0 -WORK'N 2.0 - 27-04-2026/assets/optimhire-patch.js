@@ -139,7 +139,7 @@
          board — so dozens of frames per page ran the full machinery.
          An unknown ATS's iframe loses nothing important: the top frame
          still handles the page. */
-      const ATS_HOST_RE = /(softgarden|heyrecruit|careers\.hibob|hr-manager|jobylon|teamdash|traffit|people-jobs|revolutpeople|isolvedhire|talemetry|comeet|hana\.ondemand|greenhouse|lever\.co|breezy|workday|icims|taleo|oraclecloud|smartrecruiters|ashbyhq|bamboohr|jobvite|workable|paylocity|jazzhr|resumatorapi|teamtailor|ziprecruiter|manatal|bullhorn|hiring\.cafe|gohire|forhyre|careers-page|gh-widget|successfactors|sapsf|ultipro|avature|recruitee|pinpoint|rippling|applytojob|brassring|\.adp\.com|zohorecruit|personio|homerun|catsone|dover\.com|gusto\.com|careerpuck|jobs\.gem\.com|trakstar|join\.com|dayforcehcm|factorialhr)/i;
+      const ATS_HOST_RE = /(softgarden|heyrecruit|careers\.hibob|hr-manager|jobylon|teamdash|traffit|people-jobs|revolutpeople|isolvedhire|talemetry|comeet|hana\.ondemand|greenhouse|lever\.co|breezy|workday|icims|taleo|oraclecloud|careers\.oracle\.com|smartrecruiters|ashbyhq|bamboohr|jobvite|workable|paylocity|jazzhr|resumatorapi|teamtailor|ziprecruiter|manatal|bullhorn|hiring\.cafe|gohire|forhyre|careers-page|gh-widget|successfactors|sapsf|ultipro|avature|recruitee|pinpoint|rippling|applytojob|brassring|\.adp\.com|zohorecruit|personio|homerun|catsone|dover\.com|gusto\.com|careerpuck|jobs\.gem\.com|trakstar|join\.com|dayforcehcm|factorialhr)/i;
       if (!ATS_HOST_RE.test(h)) {
         /* Quietly no-op in non-ATS iframes (analytics, ads, etc.) */
         return;
@@ -521,6 +521,9 @@
 
   function nativeSet(el, val) {
     if (!el || _masterOff) return false;
+    /* Only boxes that hold text: typing "into" a checkbox / radio / button inserted the text
+       into whichever box had focus before. */
+    if (el.tagName === 'INPUT' && /^(checkbox|radio|button|submit|reset|image|file|range|color)$/i.test(el.type || '')) return false;
     val = (val == null) ? '' : String(val);
     val = phoneValueFor(el, val);
     if (val && isTrapField(el)) {
@@ -952,6 +955,8 @@
     'taleo.net':           'Taleo',
     'oraclecloud.com':     'OracleCloud',
     'fa.oraclecloud.com':  'OracleCloud',
+    'oraclecloud.eu':      'OracleCloud',
+    'careers.oracle.com':  'OracleCloud',
     'smartrecruiters.com': 'SmartRecruiters',
     'ashbyhq.com':         'Ashby',
     'bamboohr.com':        'BambooHR',
@@ -1351,7 +1356,19 @@
      wanted filled in. Cleared by "+ submit" or by navigating away. */
   let _noAutoSubmitUrl = '';
   function autoSubmitBlockedHere() {
-    return !!_noAutoSubmitUrl && _noAutoSubmitUrl === location.href;
+    return (!!_noAutoSubmitUrl && _noAutoSubmitUrl === location.href) || captchaWaiting();
+  }
+  /* A typed CAPTCHA (an image of letters to copy: ZohoRecruit's careers forms, older
+     portals) still empty: Submit would only bounce, so the form is left for you. */
+  let _captchaLoggedFor = '';
+  function captchaWaiting() {
+    try {
+      const box = [...document.querySelectorAll('rec-captcha-component input[type=text], input[name*="captcha" i], input[id*="captcha" i], input[aria-label*="captcha" i], input[placeholder*="captcha" i]')]
+        .find(el => el.type !== 'hidden' && isVisible(el) && !String(el.value || '').trim() && !/g-recaptcha|h-captcha|cf-turnstile/i.test(el.name || el.id || ''));
+      if (!box) return false;
+      if (_captchaLoggedFor !== location.href) { _captchaLoggedFor = location.href; LOG('A CAPTCHA on this form needs you — filled everything else, not pressing Submit'); }
+      return true;
+    } catch (_) { return false; }
   }
 
   async function runManualAutofill(opts) {
@@ -2342,7 +2359,7 @@
    *     street: put right. */
   (function installOracleCx() {
     if (window.top !== window.self) return;
-    const isOracle = () => /(^|\.)oraclecloud\.com$/i.test(location.hostname) || /\/hcmUI\/CandidateExperience/i.test(location.pathname);
+    const isOracle = () => /(^|\.)oraclecloud\.(com|eu)$|^careers\.oracle\.com$/i.test(location.hostname) || /\/hcmUI\/CandidateExperience/i.test(location.pathname);
     if (!isOracle()) return;
     const ORACLE_POSTCODE = 'SW1W 0RH';
     const SETTLE_MS = 3500;                 // leave OptimHire's own fill time to finish first
@@ -2626,10 +2643,10 @@
     if (/(^|\.)optimhire\.com$/i.test(location.hostname)) return;
 
     const READY_RE = /review and submit|form ready for submission|form filled|ready to submit|click on submit/i;
-    const SUBMIT_RE = /^(submit\s+application|submit\s+your\s+application|send\s+application|send\s+my\s+application|submit\s+my\s+application|complete\s+application|finish\s+application|submit\s+&\s+apply|submit\s+and\s+apply|submit\s+profile|send\s+profile|submit)$/i;
+    const SUBMIT_RE = /^(submit\s+application|submit\s+your\s+application|send\s+application|send\s+my\s+application|submit\s+my\s+application|complete\s+application|finish\s+application|submit\s+&\s+apply|submit\s+and\s+apply|submit\s+profile|send\s+profile|submit|absenden|abschicken|einreichen|bewerbung\s+(absenden|abschicken|senden|einreichen)|jetzt\s+(absenden|bewerben)|wy[sś]lij(\s+(aplikacj[eę]|zg[lł]oszenie|formularz))?|skicka(\s+ans[oö]kan)?|send\s+ans[oø]gning|indsend(\s+ans[oø]gning)?|send\s+s[oø]knad|saada(\s+avaldus)?|esita\s+avaldus|envoyer(\s+(ma\s+)?candidature)?|soumettre(\s+(ma\s+)?candidature)?|versturen|verzenden|sollicitatie\s+versturen|enviar(\s+(solicitud|candidatura))?|invia(\s+candidatura)?|l[aä]het[aä](\s+hakemus)?)$/i;
     /* Buttons that OPEN an application on a job page / job board (Reed's
        "Apply now", LinkedIn's "Easy Apply", …). */
-    const LAUNCH_RE = /^(apply|apply now|easy apply|quick apply|apply for (this )?(job|role|position|vacancy)|apply to (this )?(job|role|position)|start (your |my )?application|begin (your )?application|continue to apply|continue to application|i'?m interested)$/i;
+    const LAUNCH_RE = /^(apply|apply now|easy apply|quick apply|apply for (this )?(job|role|position|vacancy)|apply to (this )?(job|role|position)|start (your |my )?application|begin (your )?application|continue to apply|continue to application|i'?m interested|apply online|apply for this job online|apply for this position online|jetzt bewerben|bewerben|jetzt online bewerben|online bewerben|zur bewerbung|bewerbung starten|aplikuj|aplikuj teraz|aplikuj online|ans[oö]k|ans[oö]k nu|ans[oö]k h[aä]r|s[oø]g|s[oø]g stillingen|s[oø]g nu|s[oø]k|s[oø]k n[aå]|kandideeri|kandideeri kohe|postuler|postuler maintenant|postulez|je postule|solliciteer|solliciteer nu|direct solliciteren|inscr[ií]bete|aplicar|aplicar ahora|postularme|candidati|candidatati|candidatar-se|hae|hae paikkaa|hae nyt)$/i;
     const TICK_MS = 1500;
     const RETRY_MS = 2500;
     const MAX_TRIES = 4;
@@ -2690,8 +2707,8 @@
        Anything that looks like a non-terminal step (save, next, back,
        cancel, upload…) is always rejected, and so is the site's own
        header / search / newsletter chrome. */
-    const NEGATIVE_RE = /\b(save|next|back|previous|cancel|close|clear|reset|upload|attach|add|remove|delete|sign in|log ?in|register|search|filter|skip|subscribe)\b/i;
-    const CONTAINS_RE = /(submit|send)\b.*(application|profile|form)?|^apply now$/i;
+    const NEGATIVE_RE = /\b(save|next|back|previous|cancel|close|clear|reset|upload|attach|add|remove|delete|sign in|log ?in|register|search|filter|skip|subscribe|weiter|zur[uü]ck|speichern|abbrechen|hochladen|dalej|wstecz|zapisz|anuluj|n[aä]sta|tillbaka|spara|n[aæ]ste|tilbage|gem|edasi|tagasi|suivant|pr[eé]c[eé]dent|retour|enregistrer|annuler|volgende|terug|opslaan|annuleren|siguiente|anterior|atr[aá]s|guardar|cancelar|avanti|indietro|salva|annulla|seuraava|edellinen|tallenna)\b/i;
+    const CONTAINS_RE = /(submit|send|absenden|abschicken|einreichen|wy[sś]lij|skicka|indsend|envoyer|soumettre|versturen|verzenden|enviar|invia)\b.*(application|profile|form|bewerbung|candidature|ans[oö]kan|sollicitatie|solicitud|candidatura)?|^apply now$/i;
 
     function usable(b) {
       if (!b || b.disabled) return false;
@@ -2878,6 +2895,13 @@
          job page first): press its Apply button, then fill what opens. */
       if (!fields.length && !dlg) {
         if (IN_FRAME || _launches >= MAX_LAUNCH || now - _lastTry < RETRY_MS) return;
+        /* The form is already open in an embedded ATS frame (Comeet, Greenhouse, Gem, Lever,
+           Ashby, Workable): its fields live in that frame, not here. Pressing the page's Apply
+           again only hid it — Comeet's button shows and hides the form. */
+        const atsFrame = $$('iframe').find(f => isVisible(f) && f.getBoundingClientRect().height > 150 &&
+          /comeet\.co(m)?\/jobs|jobs\.gem\.com|greenhouse\.io\/(embed|.*job_app)|jobs\.lever\.co|ashbyhq\.com|apply\.workable\.com|smartrecruiters\.com|bamboohr\.com\/careers|recruitee\.com|teamtailor\.com|personio\.(de|com)/i.test(f.src || '') ||
+          f.id === 'grnhse_iframe' || (/comeet-iframe/i.test(f.className || '') && !/comeet-social/i.test(f.className || '')));
+        if (atsFrame) return;
         const l = findLauncher();
         if (!l) {
           if (_noLaunchLoggedFor !== location.href) {
@@ -2886,6 +2910,10 @@
           }
           return;
         }
+        /* A button that toggles the form (Comeet's #showApplyForm, anything aria-expanded):
+           pressed once per page, never again (a second press closed it). */
+        const toggles = l.id === 'showApplyForm' || l.hasAttribute('aria-expanded') || l.getAttribute('data-qa') === 'applyButton';
+        if (toggles && (_launches > 0 || l.getAttribute('aria-expanded') === 'true')) return;
         _launches++; _lastTry = now;
         /* Stay in THIS tab — never spawn another one. */
         if (l.tagName === 'A' && l.target && l.target !== '_self') { try { l.target = '_self'; } catch (_) {} }
@@ -3221,6 +3249,8 @@
   })();
 
   /* Boxes that take a fact about you, never filler text. */
+  /* Questions about you that only you can answer: never given a default Yes / first option. */
+  const SENSITIVE_QUESTION_RE = /disab|impair|handicap|behinderung|niepelnosprawn|veteran|military|armed forces|protected|criminal|convict|felon|arrest|offen[cs]e|relative|related to|family member|spouse|partner|health|medical|pregnan|accommodat|reasonable adjust|sponsor|visa|lgbt|sexual orientation|transgender|trans\b|ethnic|race\b|racial|religio|union member|previously (worked|employed|applied)|worked (here|for us)|former employee|non.?compete|terminated|dismissed|disciplin/i;
   const CONTACT_LABEL_RE = /\b(first|last|middle|full|given|family|preferred|legal|sur)?\s?name\b|e-?mail|phone|mobile|telephone|address|street|city|town|post ?code|postal|zip|county|state|province|country|linkedin|github|website|portfolio|url\b/i;
 
   /* ── Profile helper ─────────────────────────────────────── */
@@ -4524,7 +4554,7 @@
 
   const QA_STEP_BTN_RE = /\b(submit|send|apply|finish|complete|next|continue|review|proceed|save\s*(&|and)\s*(continue|next))\b/i;
   const QA_NOT_STEP_RE = /\b(sign\s*(in|up)|log\s*in|register|search|filters?|upload|attach|cancel|back|previous|close|delete|remove|add\s+(another|more)|apply\s+(filters?|with|using)|autofill|subscribe|save\s+(job|for\s+later|draft)|alerts?|share)\b/i;
-  const QA_SUCCESS_TEXT_RE = /application\s+(was\s+|has\s+been\s+)?(submitted|received|completed|sent)\b|thank\s+you\s+for\s+(applying|your\s+application|submitting)|thanks\s+for\s+applying|we['’]ve\s+received\s+your\s+application|we\s+have\s+received\s+your\s+application|application\s+successful|successfully\s+(applied|submitted)/i;
+  const QA_SUCCESS_TEXT_RE = /application\s+(was\s+|has\s+been\s+)?(submitted|received|completed|sent)\b|thank\s+you\s+for\s+(applying|your\s+application|submitting)|thanks\s+for\s+applying|we['’]ve\s+received\s+your\s+application|we\s+have\s+received\s+your\s+application|application\s+successful|successfully\s+(applied|submitted)|vielen\s+dank\s+f[uü]r\s+(ihre|deine)\s+bewerbung|(ihre|deine)\s+bewerbung\s+(wurde|ist)\s+(erfolgreich\s+)?(versendet|verschickt|eingegangen|[uü]bermittelt|abgeschickt)|bewerbung\s+erfolgreich|dzi[eę]kujemy\s+za\s+(aplikacj[eę]|zg[lł]oszenie|przes[lł]anie)|twoja\s+aplikacja\s+zosta[lł]a\s+wys[lł]ana|tack\s+f[oö]r\s+din\s+ans[oö]kan|tak\s+for\s+din\s+ans[oø]gning|takk\s+for\s+din\s+s[oø]knad|t[aä]name\s+kandideerimast|ait[aä]h,?\s+sinu\s+avaldus|merci\s+pour\s+votre\s+candidature|votre\s+candidature\s+a\s+(bien\s+)?[eé]t[eé]\s+(envoy[eé]e|transmise|re[cç]ue)|bedankt\s+voor\s+(je|uw)\s+sollicitatie|(je|uw)\s+sollicitatie\s+is\s+(verzonden|ontvangen)|gracias\s+por\s+(tu|su)\s+(candidatura|solicitud|postulaci[oó]n)|grazie\s+per\s+(la\s+tua|la\s+sua)\s+candidatura|kiitos\s+hakemuksestasi/i;
   const QA_SUCCESS_SEL = '#application_confirmation,.application-confirmation,.confirmation-text,.posting-confirmation,' +
     '[data-automation-id="congratulationsMessage"],[data-automation-id="confirmationMessage"]';
 
@@ -4771,7 +4801,7 @@
      "Submit a question" or "Apply filter"). Expanded to cover
      "Submit Now", "Send Your Application", "Apply", "I'm done",
      "Done", "Save and Submit", "Continue & Submit", etc. */
-  const SUBMIT_BTN_RE = /^(submit|submit(\s+(application|now|my\s+application|form|résumé|resume))?|send(\s+(application|your\s+application))?|apply(\s+now)?|finish(\s+application)?|confirm(\s+(and\s+)?submit)?|complete(\s+application)?|done|i['’]m\s+done|save\s+(and|&)\s+submit|continue\s+(and|&)\s+submit)$/i;
+  const SUBMIT_BTN_RE = /^(submit|submit(\s+(application|now|my\s+application|form|résumé|resume))?|send(\s+(application|your\s+application))?|apply(\s+now)?|finish(\s+application)?|confirm(\s+(and\s+)?submit)?|complete(\s+application)?|done|i['’]m\s+done|save\s+(and|&)\s+submit|continue\s+(and|&)\s+submit|absenden|abschicken|einreichen|bewerbung\s+(absenden|abschicken|senden|einreichen)|jetzt\s+(absenden|bewerben)|wy[sś]lij(\s+(aplikacj[eę]|zg[lł]oszenie|formularz))?|skicka(\s+ans[oö]kan)?|send\s+ans[oø]gning|indsend(\s+ans[oø]gning)?|send\s+s[oø]knad|saada(\s+avaldus)?|esita\s+avaldus|envoyer(\s+(ma\s+)?candidature)?|soumettre(\s+(ma\s+)?candidature)?|versturen|verzenden|sollicitatie\s+versturen|enviar(\s+(solicitud|candidatura))?|invia(\s+candidatura)?|l[aä]het[aä](\s+hakemus)?)$/i;
 
   /* A review page shows answers already given. A page with an unanswered
      required question, or several empty boxes, is a form still to fill —
@@ -4873,9 +4903,9 @@
    * If the profile has a resume URL, fetch it as a Blob, create a File,
    * and attach to any empty file input that looks like a resume/CV.
    * ────────────────────────────────────────────────────────────────── */
-  const RESUME_INPUT_RE = /resume|r[ée]sum[ée]|cv\b|curriculum|upload.*resume|attach.*resume/i;
+  const RESUME_INPUT_RE = /resume|r[ée]sum[ée]|cv\b|cv[_-]?file|curr[ií]culum|upload.*resume|attach.*resume|lebenslauf|[zż]yciorys|meritf[oö]rteckning|ansiluettelo/i;
   /* Upload boxes that must never receive the CV. */
-  const NOT_RESUME_RE = /cover[\s_-]*letter|motivation|portfolio|transcript|certificat|photo|headshot|writing[\s_-]*sample|other[\s_-]*(documents?|attachments?)|additional[\s_-]*(documents?|files?)/i;
+  const NOT_RESUME_RE = /cover[\s_-]*letter|motivation|portfolio|transcript|certificat|photo|headshot|writing[\s_-]*sample|other[\s_-]*(documents?|attachments?)|additional[\s_-]*(documents?|files?)|anschreiben|motivationsschreiben|zeugnis|zeugnisse|list[\s_-]*motywacyjny|personligt[\s_-]*brev|f[oø]lgebrev|s[oø]knadsbrev|motivatiebrief|lettre[\s_-]*de[\s_-]*motivation|carta[\s_-]*de[\s_-]*presentaci[oó]n|hakemuskirje/i;
 
   /* ── No CV in a cover-letter box ─────────────────────────────────────
    * OptimHire's own filler collects upload boxes as questions; its answer
@@ -5021,7 +5051,7 @@
       [JOB_BOARD_RANK_RE, 45]];
     for (const [re, r] of boards) if (re.test(h + '.')) return r;
     const ats = [[/greenhouse\.io|grnh\.se/, 0], [/workable/, 1], [/smartrecruiters/, 2], [/myworkdayjobs|myworkdaysite|myworkday\.com|workdayjobs|\.workday\.com/, 3],
-      [/oraclecloud/, 4], [/icims/, 5], [/lever\.co/, 6], [/ashbyhq/, 7], [/bamboohr/, 8], [/jobvite/, 9], [/teamtailor/, 10], [/recruitee/, 11],
+      [/oraclecloud|careers\.oracle\.com/, 4], [/icims/, 5], [/lever\.co/, 6], [/ashbyhq/, 7], [/bamboohr/, 8], [/jobvite/, 9], [/teamtailor/, 10], [/recruitee/, 11],
       [/breezy\.hr/, 12], [/jazzhr|resumatorapi|applytojob/, 13], [/successfactors|sapsf/, 14], [/pinpointhq/, 15], [/rippling/, 16],
       [/comeet/, 17], [/personio/, 18], [/freshteam|manatal|careers-page\.com|recooty|gohire|forhyre|homerun|dover|jobs\.gem\.com|join\.com|factorialhr|softgarden|heyrecruit|careers\.hibob|hr-manager|jobylon|teamdash|traffit|people-jobs|revolutpeople|isolvedhire|talemetry|zohorecruit/, 19],
       [/taleo/, 20], [/paylocity|ultipro|ukg\.com|adp\.com|avature|bullhorn|dayforcehcm|brassring/, 21]];
@@ -5144,7 +5174,11 @@
   /* The real CV box, where the site has one known for it (site notes as above). */
   const KNOWN_CV_SEL = ['#_systemfield_resume', '#resume-upload-input', 'input#resume', 'input[name="resume"]', 'input[name="candidate.cv"]',
     '#resumator-resume-value', '#candidate_resume_remote_url', '#doc-input-cv', '[data-automation-id="file-upload-input-ref"]',
-    'input[id="PortalProfileFields.Resume_File"]'].join(',');
+    'input[id="PortalProfileFields.Resume_File"]',
+    /* Pinpoint, Comeet, Rippling, Talemetry, Paylocity, Avature, isolvedHire, Jobylon, Softgarden */
+    'input[name="application_form[application][cv]"]', 'input#cv[name="cv"]', '[data-testid="input-resume"] input[type=file]',
+    'input[type=file][data-testid="input-resume"]', '#resume_upload_file_input', '#resumeFile', '#upload_resume input[name="resume"]',
+    '#id_cv_fileinput', 'input.js-cv-upload-hidden-input'].join(',');
 
   async function tryResumeUpload(p = {}) {
     const url = p.resume_url || p.resumeUrl || p.resume;
@@ -5212,6 +5246,129 @@
     }
     return '';
   }
+  /* ── Forms in other languages ──────────────────────────────────────
+   * The rules below read English labels with the accents stripped. A German, Polish, Danish,
+   * Swedish, Dutch, French, Spanish or Estonian form ("Vorname", "Nazwisko", "PLZ", "Ort",
+   * "Gehaltsvorstellung") matched none of them, so even name / phone / city stayed empty.
+   * foldText: lower case, accents off (é→e, ß→ss, ł→l, ø→o, æ→ae).
+   * englishLabel: the label with known words put in English, '__nofill__' for what is never
+   * filled for you (date / place of birth, nationality, marital status, tax / social-security
+   * numbers, a second first name). */
+  function foldText(s) {
+    return String(s == null ? '' : s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .replace(/ß/g, 'ss').replace(/ł/g, 'l').replace(/ø/g, 'o').replace(/æ/g, 'ae').replace(/đ/g, 'd');
+  }
+  const LABEL_WORDS = [
+    [/\b(geburtsdatum|geburtstag|geburtsort|familienstand|steuer.?id|steuernummer|sozialversicherungsnummer|zweiter vorname|tussenvoegsel|data urodzenia|miejsce urodzenia|stan cywilny|pesel|date de naissance|lieu de naissance|fecha de nacimiento|geboortedatum|fodelsedatum|personnummer|cpr.?nummer|isikukood|syntymaaika)\b/g, ' __nofill__ '],
+    [/\b(staatsangehorigkeit|nationalitat|obywatelstwo|nationalite|nacionalidad|nazionalita|nationaliteit|nationalitet|kodakondsus)\b/g, ' country of nationality '],
+    [/\b(e.?mail.?adresse|adresse e.?mail|adres e.?mail|adresse electronique|correo electronico|e.?postadress|sahkoposti|e.?posti)\b/g, ' email '],
+    [/\b(anrede|civilite|aanhef|zwrot grzecznosciowy)\b/g, ' salutation '],
+    [/\b(geschlecht|plec|sexe|genero|geslacht|kon|kjonn|sugu)\b/g, ' gender '],
+    [/\b(vorname|rufname|prenom|voornaam|imie|fornamn|fornavn|eesnimi|etunimi)\b/g, ' first name '],
+    [/\b(nachname|familienname|zuname|nom de famille|achternaam|nazwisko|efternamn|efternavn|etternavn|perekonnanimi|sukunimi|apellidos?|cognome)\b/g, ' last name '],
+    [/\b(mobilnummer|mobiltelefon|handynummer|handy|telefonnummer|telefon|rufnummer|telephone|telefoon|mobiel|telefono|movil|cellulare|numer telefonu|telefonnummer|puhelinnumero|puhelin)\b/g, ' phone '],
+    [/\b(postleitzahl|plz|kod pocztowy|postnummer|postnr|postiindeks|code postal|codigo postal|postinumero)\b/g, ' postal code '],
+    [/^\s*cap\s*\*?$/g, ' postal code '],
+    [/\b(bundesland|wojewodztwo|lan)\b/g, ' state '],
+    [/\b(wohnort|ort|stadt|miasto|miejscowosc|linn|ville|woonplaats|plaats|ciudad|citta|kaupunki|postort)\b/g, ' city '],
+    [/\b(land|staat|kraj|riik|pays|pais|paese|maa)\b/g, ' country '],
+    [/\b(adresse|anschrift|strasse und hausnummer|strasse|hausnummer|adres|ulica|adress|aadress|straat|direccion|indirizzo|osoite|gatuadress)\b/g, ' address '],
+    [/\b(gehaltsvorstellung|gehaltswunsch|wunschgehalt|jahresgehalt|monatsgehalt|gehalt|oczekiwania finansowe|oczekiwane wynagrodzenie|wynagrodzenie|loneansprak|lonforventning|lonnsforventning|palgasoov|pretentions salariales|pretention salariale|gewenst salaris|salarisindicatie|pretension salarial|retribuzione|palkkatoive)\b/g, ' salary expectation '],
+    [/\b(kundigungsfrist|okres wypowiedzenia|uppsagningstid|opsigelsesvarsel|oppsigelsestid|etteteatamisaeg|preavis|opzegtermijn|preaviso|irtisanomisaika)\b/g, ' notice period '],
+    [/\b(fruhester eintrittstermin|eintrittstermin|eintrittsdatum|verfugbarkeit|verfugbar ab|dostepnosc|tilltradesdatum|tiltraedelse|date de disponibilite|disponibilite|beschikbaarheid|disponibilidad)\b/g, ' earliest start date '],
+    [/\b(arbeitserlaubnis|arbeitsgenehmigung|pozwolenie na prace|arbetstillstand|arbejdstilladelse|arbeidstillatelse|tooluba|permis de travail|werkvergunning|permiso de trabajo|tyolupa)\b/g, ' work permit '],
+    [/\b(visum|wiza|viisa|visado)\b/g, ' visa '],
+    [/\b(lebenslauf|zyciorys|meritforteckning|curriculum vitae)\b/g, ' resume '],
+    [/\b(anschreiben|motivationsschreiben|list motywacyjny|personligt brev|folgebrev|motivatiebrief|lettre de motivation|carta de presentacion)\b/g, ' cover letter '],
+    [/auf uns aufmerksam|wie haben sie (von uns|uns) erfahren|skad dowiedziales|comment avez.vous connu|hoe heeft u ons gevonden/g, ' how did you hear about us '],
+  ];
+  function englishLabel(label) {
+    const f = foldText(label);
+    if (!/[a-z]/.test(f)) return String(label == null ? '' : label);
+    let out = f, hit = false;
+    for (const [re, en] of LABEL_WORDS) {
+      re.lastIndex = 0;
+      if (re.test(out)) { re.lastIndex = 0; out = out.replace(re, en); hit = true; }
+    }
+    return hit ? out.replace(/\s+/g, ' ').trim() : String(label == null ? '' : label);
+  }
+
+  /* What an answer is called in an option list in other languages. Matched on folded text,
+     as a whole word at the start of the option ("Nein", "Ja, ich habe…", "Keine Angabe"). */
+  const ANSWER_WORDS = {
+    yes:     ['yes', 'ja', 'oui', 'si', 'sim', 'tak', 'ano', 'igen', 'kylla', 'evet', 'taip', 'jah', 'da'],
+    no:      ['no', 'nein', 'nee', 'non', 'nao', 'nie', 'ne', 'nej', 'nei', 'ei', 'nem', 'hayir'],
+    male:    ['male', 'man', 'mannlich', 'mann', 'herr', 'mezczyzna', 'meski', 'homme', 'masculin', 'hombre', 'masculino', 'uomo', 'maschio', 'maschile', 'mand', 'mees', 'mies', 'mr'],
+    female:  ['female', 'woman', 'weiblich', 'frau', 'kobieta', 'zenski', 'femme', 'feminin', 'mujer', 'femenino', 'donna', 'femmina', 'femminile', 'vrouw', 'kvinde', 'kvinna', 'kvinne', 'naine', 'nainen', 'ms', 'mrs'],
+    other:   ['non-binary', 'nonbinary', 'non binary', 'divers', 'diverse', 'inne', 'autre', 'otro', 'altro', 'anders', 'annat', 'andet', 'annet', 'other'],
+    decline: ['prefer not', 'i prefer not', 'decline', 'i decline', 'i do not wish', 'i don\'t wish', 'do not wish', 'not declared', 'keine angabe', 'keine angaben', 'ich mochte keine angabe', 'nicht angeben', 'unbestimmt', 'nie chce podawac', 'nie podaje', 'odmawiam', 'je prefere ne pas', 'prefiero no', 'no declarado', 'preferisco non', 'zeg ik liever niet', 'wil ik niet zeggen', 'vill inte uppge', 'onsker ikke at oplyse', 'ei soovi'],
+  };
+  const _escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  function answerKind(answer) {
+    const a = foldText(answer).replace(/\s+/g, ' ').trim();
+    if (!a) return '';
+    if (/^(prefer not|i prefer not|decline|i decline|i (do not|don'?t) wish|choose not|rather not)/.test(a)) return 'decline';
+    if (/^(no|none|false|i do not|i don'?t|i am not|i'?m not|not a\b|n)$|^no\b|^i (do not|don'?t) have\b|^i am not\b/.test(a)) return 'no';
+    if (/^(yes|true|y)$|^yes\b/.test(a)) return 'yes';
+    if (/^(male|man|m|mr)$/.test(a)) return 'male';
+    if (/^(female|woman|f|ms|mrs)$/.test(a)) return 'female';
+    if (/^(non.?binary|other|divers)$/.test(a)) return 'other';
+    return '';
+  }
+  /* Does option text `t` give answer kind `kind` (any language)? Whole words only:
+     "No" is never "Norway", "Not applicable" or "None of the above". */
+  function optionIsKind(t, kind) {
+    const f = foldText(t).replace(/[^a-z0-9' -]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!f || !ANSWER_WORDS[kind]) return false;
+    if (kind === 'no' && /^(not applicable|none of|no preference|no answer)/.test(f)) return false;
+    return ANSWER_WORDS[kind].some(w => new RegExp('^' + _escRe(w) + '(\\b|$)').test(f));
+  }
+  /* The one option among `opts` (elements with text) that gives `answer`, by meaning, when the
+     words don't match: a German "Nein" for "No", "Keine Angabe" for "Prefer not to say",
+     "männlich" for "Male". null when none or more than one would fit (no guessing). */
+  function optionByMeaning(opts, answer, textOf = o => o.textContent || o.text || '') {
+    const kind = answerKind(answer);
+    if (!kind) return null;
+    const hits = opts.filter(o => optionIsKind(textOf(o), kind));
+    if (hits.length === 1) return hits[0];
+    if (hits.length > 1) {                 /* "No" and "No, but…": the plainest */
+      const plain = hits.filter(o => foldText(textOf(o)).trim().split(/\s+/).length <= 2);
+      return plain.length === 1 ? plain[0] : null;
+    }
+    return null;
+  }
+  /* A list's "Select…" row, in any language, or the first row standing for "nothing chosen". */
+  const PLACEHOLDER_OPT_RE = /^\s*(-+|\.\.\.|select|please select|please choose|choose|pick|bitte (wahlen|auswahlen)|wahlen|auswahlen|auswahl|valj|vaelg|velg|wybierz|prosze wybrac|vali|valitse|kies|selecteer|maak een keuze|choisir|choisissez|selectionner|selectionnez|seleccione|selecciona|elija|seleziona|scegli|selecione|escolha)\b/;
+  function isPlaceholderOption(o) {
+    if (!o) return true;
+    const v = String(o.value == null ? '' : o.value).trim();
+    const t = foldText(o.text || o.textContent || '').trim();
+    if (!t && !v) return true;
+    if (PLACEHOLDER_OPT_RE.test(t)) return true;
+    const sel = o.parentElement && o.parentElement.closest ? o.parentElement.closest('select') : null;
+    const first = sel && sel.options && sel.options[0] === o;
+    return !!first && (v === '' || v === '0' || v === '-1' || v === '-999');
+  }
+  function selectIsEmpty(sel) {
+    if (!sel || !sel.value) return true;
+    return isPlaceholderOption(sel.options && sel.options[sel.selectedIndex]);
+  }
+
+  /* Required, however the site says it: the attribute, aria-required, a "*" or "✱" after the
+     label, or the site's own required marker on the field's label / container. */
+  function isRequiredField(el) {
+    if (!el) return false;
+    if (el.required || el.getAttribute('aria-required') === 'true' || el.hasAttribute('data-fv-notempty')) return true;
+    try {
+      const lbl = getLabel(el) || '';
+      if (/[*✱]\s*:?\s*$/.test(lbl.trim()) || /^\s*[*✱]/.test(lbl)) return true;
+      const box = el.closest('.form-group, .field, [class*="field" i], [class*="question" i], fieldset, li, tr, .cxsFieldContainer');
+      if (box && box.matches('.cxsRequired, .required, [class*="required" i]') && !box.matches('[class*="not-required" i], [class*="notRequired" i]')) return true;
+      if (box && box.querySelector('label.required, .label.required, span.required-star, .required-star, span.mandatory, abbr.required, .required-field, .requiredField, .crc-form-mandatory')) return true;
+    } catch (_) {}
+    return false;
+  }
+
   /* Name prefix: Mr / Ms from the gender in your profile, Mx otherwise
      (your profile says "prefer not to say", pronouns they/them). */
   function prefixOf(p) {
@@ -5220,17 +5377,20 @@
     if (/^(female|woman|f)$/.test(g)) return 'Ms';
     return 'Mx';
   }
-  const PREFIX_LABEL_RE = /^\s*(name\s+)?(prefix|salutation|honorific)\b|^\s*title\s*\(\s*(mr|ms|mrs)/i;
-  const HONORIFIC_RE = /^(mr|mrs|ms|miss|mx|dr|prof|sir|rev)\.?$/i;
+  const PREFIX_LABEL_RE = /^\s*(name\s+)?(prefix|salutation|honorific|anrede|civilit[eé]|aanhef)\b|^\s*title\s*\(\s*(mr|ms|mrs)/i;
+  const HONORIFIC_RE = /^(mr|mrs|ms|miss|mx|dr|prof|sir|rev|herr|frau|divers|pan|pani|m|mme|mlle|dhr|mevr|sr|sra)\.?$/i;
 
   function guessValue(label, p = {}, inputType = '') {
+    /* Labels in other languages: read in English (see englishLabel). */
+    const _en = englishLabel(label);
+    if (/__nofill__/.test(_en)) return '';
     /* "Prefix" / "Salutation" (Mr / Ms / Mx): never your job title. */
-    if (PREFIX_LABEL_RE.test(String(label || ''))) return prefixOf(p);
+    if (PREFIX_LABEL_RE.test(String(label || '')) || PREFIX_LABEL_RE.test(_en)) return prefixOf(p);
     /* An education or job entry's "Start date year" / "End date month" is
        not "when can you start": "1 month notice" was typed into it. */
     if (/\b(start|end)\s+(date\s+)?(year|month)\b/i.test(String(label || ''))) return '';
     label = label == null ? '' : String(label);
-    const l = label.toLowerCase().replace(/[^a-z0-9 ]/g, ' ');
+    const l = foldText(_en).replace(/[^a-z0-9 ]/g, ' ');
     const fullName = `${p.first_name||''} ${p.last_name||''}`.trim();
 
     /* Knockout questions: your true answer, per job (see koAnswer). */
@@ -5350,8 +5510,16 @@
     if (/company|employer|current.*org/.test(l) && !/^\s*(do|does|are|is|will|would|have|has|can|could|did|were|was|should)\b/.test(l))
                                                           return p.current_company || p.company || '';
     if (/email.*future|job.*alert|receive.*update|notify.*me/.test(l)) return 'Yes';
-    if (/salary|compensation|pay\b|remun|ctc|lpa/.test(l))
-                                                          return p.expected_salary || DEFAULTS.salary;
+    if (/salary|compensation|pay\b|remun|ctc|lpa/.test(l)) {
+      const yearly = p.expected_salary || DEFAULTS.salary;
+      /* A monthly figure asked for (common in Europe): the yearly one divided by 12. */
+      const f = foldText(label);
+      const n = parseInt(String(yearly).replace(/[^\d]/g, ''), 10);
+      if (n >= 12000 && /\b(per month|monthly|a month|monatlich|pro monat|monatsgehalt|brutto.?monat|miesiecznie|mies\.|na miesiac|manadslon|per manad|manedslon|maanedlig|kuupalk|kuus|par mois|mensuel|per maand|maandelijks|bruto per maand|mensual|al mes|mensile|al mese|kuukausi)/.test(f) &&
+          !/\b(per year|yearly|annual|annually|a year|jahrlich|jahresgehalt|pro jahr|rocznie|arslon|per ar|arlig|aastas|annuel|par an|per jaar|jaarlijks|anual|al ano|annuo|vuodessa)/.test(f))
+        return String(Math.round(n / 12 / 100) * 100);
+      return yearly;
+    }
     if (/cover.?letter|motivation|additional.*info|tell.?us.?more|anything.?else/.test(l))
                                                           return p.cover_letter  || DEFAULTS.cover;
     if (/why.*compan|why.*role|why.*interest|what.*excite|why.*apply/.test(l))
@@ -5567,8 +5735,10 @@
   async function sanitizeBadFills() {
     if (wdEngineOwns()) return;
     const p = await getProfile();
+    /* Tick boxes and radios have no text to put right ("Keep me updated … by email" is a
+       checkbox, not an email box: the address was typed into whatever box had focus). */
     const inputs = $$(
-      'input:not([type=hidden]):not([type=file]):not([type=submit]):not([type=button]),' +
+      'input:not([type=hidden]):not([type=file]):not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]):not([type=image]):not([type=reset]),' +
       'textarea'
     ).filter(isVisible);
 
@@ -5862,21 +6032,34 @@
     {
       /* Options that are name prefixes (Mr, Mrs, Ms, Mx, Dr…): the prefix,
          not what a "Title" label made of it (your job title matched none). */
-      const all = $('option', sel).filter(o => o.value && o.value !== '' && String(o.text || '').trim());
-      const hon = all.filter(o => HONORIFIC_RE.test(String(o.text).trim()));
+      const all = $$('option', sel).filter(o => o.value && o.value !== '' && String(o.text || '').trim());
+      const hon = all.filter(o => HONORIFIC_RE.test(String(o.text).trim()) || /^(keine angabe|divers)$/i.test(foldText(o.text).trim()));
       if (hon.length >= 2 && hon.length >= all.length * 0.6) {
         const want = prefixOf(null).toLowerCase();
-        return hon.find(o => String(o.text).trim().replace(/\.$/, '').toLowerCase() === want) || null;
+        const exact = hon.find(o => String(o.text).trim().replace(/\.$/, '').toLowerCase() === want);
+        if (exact) return exact;
+        /* "Herr / Frau / Divers", "Pan / Pani", "M. / Mme", "Dhr. / Mevr.": the same by meaning. */
+        const kind = want === 'mr' ? 'male' : want === 'ms' ? 'female' : 'other';
+        return optionByMeaning(hon, kind === 'other' ? 'other' : kind, o => o.text) ||
+               (kind === 'other' ? optionByMeaning(hon, 'prefer not', o => o.text) : null);
       }
     }
     if (!target) return null;
     const t = String(target).toLowerCase();
-    const opts = $$('option', sel).filter(o => o.value && o.value !== '');
-    const exact   = opts.find(o => o.text.toLowerCase() === t);
+    const opts = $$('option', sel).filter(o => o.value && o.value !== '' && !isPlaceholderOption(o));
+    const exact   = opts.find(o => o.text.toLowerCase().trim() === t.trim()) ||
+                    opts.find(o => foldText(o.text).trim() === foldText(t).trim());
     if (exact) return exact;
-    const starts  = opts.find(o => o.text.toLowerCase().startsWith(t));
+    /* A short answer ("No", "Yes", "Mr") must match a whole word: "No" picked "Norway" and
+       "Not applicable", and "no" sits inside "I do not wish to answer". */
+    const short = t.trim().length <= 3;
+    const wordAt = (txt, anywhere) => new RegExp((anywhere ? '\\b' : '^') + _escRe(t.trim()) + '\\b', 'i').test(txt);
+    const starts  = short ? opts.find(o => wordAt(o.text.toLowerCase().trim(), false))
+                          : opts.find(o => o.text.toLowerCase().startsWith(t));
     if (starts) return starts;
-    const contains = opts.find(o => o.text.toLowerCase().includes(t) || t.includes(o.text.toLowerCase()));
+    const byMeaning = optionByMeaning(opts, target, o => o.text);
+    if (byMeaning) return byMeaning;
+    const contains = short ? null : opts.find(o => o.text.toLowerCase().includes(t) || (o.text.trim().length > 3 && t.includes(o.text.toLowerCase())));
     if (contains) return contains;
 
     /* Normalise money/number shorthand so salary dropdowns match:
@@ -5975,9 +6158,9 @@
     for (const el of allSelects) {
       const lbl = getLabel(el) || el.name || el.id || '';
       if (!lbl) continue;
-      const isRequired = el.required || el.getAttribute('aria-required') === 'true';
-      allFields.push({ name: lbl, status: el.value ? 'filled' : 'pending', required: isRequired });
-      if (el.value) filledCount++;
+      const isRequired = isRequiredField(el);
+      allFields.push({ name: lbl, status: selectIsEmpty(el) ? 'pending' : 'filled', required: isRequired });
+      if (!selectIsEmpty(el)) filledCount++;
     }
 
     // Send initial field list to sidebar
@@ -6013,12 +6196,13 @@
       await sleep(60);
     }
 
-    /* Selects */
-    const selects = allSelects.filter(el => !el.value);
+    /* Selects — empty ones, and ones still on their "Select…" / "Bitte wählen" row
+       (a first row valued "0" / "-1" counted as answered and was never filled). */
+    const selects = allSelects.filter(el => selectIsEmpty(el));
     for (const sel of selects) {
       const lbl = getLabel(sel);
-      const l   = lbl.toLowerCase();
-      const opts = $$('option', sel).filter(o => o.value && o.value !== '' && !/^select/i.test(o.text));
+      const l   = foldText(englishLabel(lbl));
+      const opts = $$('option', sel).filter(o => o.value && o.value !== '' && !isPlaceholderOption(o));
       if (!opts.length) continue;
 
       let chosen = null;
@@ -6035,23 +6219,16 @@
                  bestSelectOption(sel, 'citizen');
       }
 
-      // 2) Yes/No fallback: if it's a small option set with yes/no options,
-      //    pick the appropriate answer based on question polarity
-      if (!chosen && opts.length <= 6) {
-        const hasYes = opts.some(o => /^yes$/i.test(o.text.trim()));
-        const hasNo  = opts.some(o => /^no$/i.test(o.text.trim()));
-        if (hasYes || hasNo) {
+      // 2) Yes/No fallback: a small Yes/No list (any language: Ja / Nein, Oui / Non, Tak / Nie…)
+      //    answered by the question's polarity. Never for a question about you that only you
+      //    can answer (disability, veteran, criminal record, relatives, health…).
+      if (!chosen && opts.length <= 6 && !SENSITIVE_QUESTION_RE.test(l)) {
+        const yesOpts = opts.filter(o => optionIsKind(o.text, 'yes'));
+        const noOpts  = opts.filter(o => optionIsKind(o.text, 'no'));
+        if (yesOpts.length && noOpts.length) {
           // Questions with negative framing → pick No
           const negative = /\bnot\b|\bno longer\b|don.t|cannot|unable|lack|without|decline/i.test(l);
-          chosen = opts.find(o => negative
-            ? /^no$/i.test(o.text.trim())
-            : /^yes$/i.test(o.text.trim()));
-          // If no exact "Yes", pick first option that contains "yes"
-          if (!chosen) {
-            chosen = opts.find(o => negative
-              ? /\bno\b/i.test(o.text)
-              : /\byes\b/i.test(o.text));
-          }
+          chosen = (negative ? noOpts : yesOpts)[0] || null;
         }
       }
 
@@ -6091,10 +6268,8 @@
         }
       }
 
-      // 4) Last resort: if still nothing and exactly 2 options, pick the first
-      if (!chosen && opts.length === 2) {
-        chosen = opts[0];
-      }
+      /* (A two-option list used to get its first option as a guess: "Herr" for every
+         "Herr / Frau", "Yes" to whatever came first. Left for the required sweep below.) */
 
       if (chosen) {
         sel.value = chosen.value;
@@ -6106,31 +6281,9 @@
       }
     }
 
-    /* Fix selects that were wrongly filled (e.g. "80000" in a yes/no dropdown) */
-    for (const sel of allSelects.filter(el => el.value)) {
-      const lbl = getLabel(sel);
-      const l   = lbl.toLowerCase();
-      const curText = sel.options[sel.selectedIndex]?.text?.trim() || sel.value;
-      // If value looks like a raw number in a non-salary / non-experience field, it's wrong
-      if (/^\d+$/.test(sel.value) &&
-          !/salary|compensation|pay\b|remun|expectation|ctc|lpa/i.test(l) &&
-          !EXP_LABEL_RE.test(l)) {
-        sel.value = '';
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-        // Re-trigger to fill correctly
-        const opts2 = $$('option', sel).filter(o => o.value && o.value !== '' && !/^select/i.test(o.text));
-        const hasYes = opts2.some(o => /^yes$/i.test(o.text.trim()));
-        if (hasYes) {
-          const yesOpt = opts2.find(o => /^yes$/i.test(o.text.trim())) ||
-                         opts2.find(o => /\byes\b/i.test(o.text));
-          if (yesOpt) {
-            sel.value = yesOpt.value;
-            sel.dispatchEvent(new Event('change', { bubbles: true }));
-            if (lbl) reportFieldFilled(lbl, 'filled');
-          }
-        }
-      }
-    }
+    /* (A "fix" pass here reset every dropdown whose option VALUE was a number — most lists
+       use numeric ids — and then picked "Yes": right answers, "No"s and site defaults were
+       wiped on every pass. Removed; a value is judged by its option's text, never its id.) */
 
     /* ── T23: React-Select / Select2 / custom combobox ─────────────
      * Many modern ATS use custom dropdown widgets that don't use <select>.
@@ -6210,34 +6363,65 @@
       /* The group's QUESTION, not the first radio's own "Yes" label. */
       const lbl = radioGroupLabel(radios);
       const guess = String(guessValue(lbl, p) || '').toLowerCase().trim();
-      const optText = r => radioOptionText(r).toLowerCase();
-      const match = guess ? (radios.find(r => optText(r) === guess) ||
-                             radios.find(r => optText(r).includes(guess))) : null;
+      const optText = r => radioOptionText(r).toLowerCase().trim();
+      /* Whole words only: "no" is inside "I do not wish to answer" and "Not applicable". */
+      const word = guess && guess.length <= 3 ? new RegExp('(^|\\b)' + _escRe(guess) + '\\b', 'i') : null;
+      let match = guess ? (radios.find(r => optText(r) === guess) ||
+                           radios.find(r => foldText(optText(r)) === foldText(guess)) ||
+                           (word ? radios.find(r => word.test(optText(r))) : radios.find(r => optText(r).includes(guess)))) : null;
+      /* "I do not have a disability" / "I am not a protected veteran" for a plain "No" option,
+         "Prefer not to say" for "Keine Angabe", "Nein" for "No"… */
+      if (!match && guess) match = optionByMeaning(radios, guess, r => radioOptionText(r));
       if (match) { realClick(match); reportFieldFilled(lbl, 'filled'); filledCount++; continue; }
-      /* Default: pick Yes for yes/no questions */
-      const yes = radios.find(r => {
-        const t = ($(`label[for="${CSS.escape(r.id)}"]`)?.textContent || r.value || '').toLowerCase().trim();
-        return ['yes','true','1'].includes(t);
+      /* Default: Yes for a plain yes/no question — never for one only you can answer
+         (disability, veteran, health, criminal record, relatives, sponsorship…). */
+      const yes = SENSITIVE_QUESTION_RE.test(foldText(englishLabel(lbl))) ? null : radios.find(r => {
+        const t = (radioOptionText(r) || r.value || '').toLowerCase().trim();
+        return ['true', '1'].includes(t) || optionIsKind(t, 'yes');
       });
-      if (yes) { realClick(yes); reportFieldFilled(lbl, 'filled'); filledCount++; }
+      if (yes && radios.some(r => optionIsKind(radioOptionText(r) || r.value || '', 'no'))) { realClick(yes); reportFieldFilled(lbl, 'filled'); filledCount++; }
       else { reportFieldFilled(lbl, 'failed'); }
     }
 
     /* Checkboxes — required-attribute OR consent-style labels.
        Many forms have "I agree to the privacy policy" etc as checkboxes
        that block submit but don't carry [required]. Tick them by label. */
-    const CONSENT_RE = /\b(agree|accept|consent|acknowledge|confirm|certify|attest|declare|i\s+have\s+read|i\s+understand|terms|privacy|policy|gdpr|opt.?in|subscribe|notify\s+me|keep\s+me\s+updated|receive\s+(updates|emails|notifications))\b/i;
+    /* Consent words in the languages these forms come in (folded: no accents). Marketing
+       opt-ins — newsletters, job alerts, SMS, "keep me updated" — are not consent to apply and
+       are ticked only when the form requires them. */
+    const CONSENT_RE = /\b(agree|accept|consent|acknowledge|confirm|certify|attest|declare|i\s+have\s+read|i\s+understand|terms|privacy|policy|gdpr|datenschutz|einwilligung|einverstanden|stimme\s+zu|akzeptiere|zgod[ay]|wyrazam\s+zgode|przetwarzanie\s+danych|rodo|akceptuje|samtycke|godkanner|personuppgifter|samtykke|accepterer|noustun|nousolek|akkoord|toestemming|j'?accepte|consentement|acepto|consiento|privacidad|accetto|acconsento)/i;
+    const OPTIN_RE = /\b(subscribe|newsletter|notify\s+me|keep\s+me\s+(updated|informed|posted)|receive\s+(updates|emails?|e-?mail\s+updates|notifications|news|offers|marketing|job\s+alerts?)|job\s+alerts?|marketing|sms|text\s+messages?|whatsapp|jobalarm|nyhetsbrev|nyhedsbrev|nieuwsbrief|nyhetsbrev|similar\s+(jobs|roles|positions)\s+by\s+e-?mail)/i;
     const CONSENT_NEGATIVE_RE = /\b(decline|opt.?out|do\s+not|don'?t|unsubscribe|reject)\b/i;
-    $$('input[type=checkbox]').filter(isVisible).forEach(cb => {
-      if (cb.checked) return;
-      const isReq = cb.required || cb.getAttribute('aria-required') === 'true';
+    $$('input[type=checkbox]').forEach(cb => {
+      if (cb.checked || cb.disabled || isTrapField(cb)) return;
+      const isReq = isRequiredField(cb);
       const lbl   = getLabel(cb) || '';
-      const txt   = (cb.value || '') + ' ' + lbl;
+      const txt   = foldText((cb.value || '') + ' ' + lbl + ' ' + (cb.name || ''));
       if (CONSENT_NEGATIVE_RE.test(lbl)) return;
-      if (isReq || CONSENT_RE.test(txt)) {
-        realClick(cb); filledCount++;
-      }
+      if (!isReq && (OPTIN_RE.test(txt) || !CONSENT_RE.test(txt))) return;
+      /* A box the site hides behind its own drawing (Workable's GDPR box, Oracle's legal
+         disclaimer): its visible label takes the click. */
+      const target = isVisible(cb) ? cb : (cb.id && $(`label[for="${CSS.escape(cb.id)}"]`)) || cb.closest('label');
+      if (!target || !isVisible(target)) return;
+      realClick(target); filledCount++;
     });
+    /* Checkboxes drawn without an <input> (SAP's toolkit, newer React kits): role=checkbox.
+       One holding (or labelled with) a real checkbox was handled above; the page gets a moment
+       to redraw first, so a box just ticked through its label isn't clicked off again. */
+    await sleep(200);
+    for (const box of $$('[role="checkbox"][aria-checked="false"]').filter(isVisible)) {
+      if (box.closest('[role="listbox"], [role="menu"], [role="grid"], [role="tree"]')) continue;
+      if (box.querySelector('input[type=checkbox]') || (box.closest('label') && box.closest('label').querySelector('input[type=checkbox]'))) continue;
+      if (box.getAttribute('aria-checked') !== 'false') continue;
+      const by = box.getAttribute('aria-labelledby');
+      const lbl = box.getAttribute('aria-label') || (by && by.split(/\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ')) ||
+                  (box.closest('label') || box.parentElement || box).textContent || '';
+      const txt = foldText(lbl);
+      const req = box.getAttribute('aria-required') === 'true' || /[*✱]\s*$/.test(lbl.trim());
+      if (CONSENT_NEGATIVE_RE.test(lbl) || (!req && (OPTIN_RE.test(txt) || !CONSENT_RE.test(txt)))) continue;
+      realClick(box); filledCount++;
+      await sleep(80);
+    }
 
     /* ── Final-pass sweep: re-fill any still-empty required fields ──
        Some React forms toggle required state only after first focus, or
@@ -6246,12 +6430,14 @@
     await sleep(800);
     /* Required dropdowns first (never typed into — see chooseComboOption). */
     try { await answerComboDropdowns(document, p); } catch (_) {}
+    /* Required however the site marks it (attribute, "*" / "✱" after the label, its own
+       required class) — see isRequiredField. A select still on its placeholder is empty. */
     const stillEmpty = $$(
-      'input[required]:not([type=hidden]):not([type=file]):not([type=submit]):not([type=button]),' +
-      'input[aria-required="true"]:not([type=hidden]):not([type=file]),' +
-      'textarea[required],textarea[aria-required="true"],' +
-      'select[required],select[aria-required="true"]'
-    ).filter(el => isVisible(el) && !(el.value && el.value.trim()) && !isComboInput(el) && !inPhoneWidget(el));
+      'input:not([type=hidden]):not([type=file]):not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]):not([type=image]):not([type=reset]),' +
+      'textarea,select'
+    ).filter(el => isVisible(el) && (el.tagName === 'SELECT' ? selectIsEmpty(el) : !(el.value && el.value.trim())) &&
+                   !isComboInput(el) && !inPhoneWidget(el) && !isPageChromeField(el) && !isTrapField(el) &&
+                   !el.disabled && !el.readOnly && isRequiredField(el));
 
     for (const el of stillEmpty) {
       const lbl = getLabel(el);
@@ -6259,8 +6445,12 @@
       if (el.tagName === 'SELECT') {
         const val = guessValue(lbl, p);
         const chosen = val ? bestSelectOption(el, val, lbl) : null;
-        const fallback = chosen || bestSelectOption(el, 'yes') ||
-                         $$('option', el).find(o => o.value && o.value !== '' && !/^select/i.test(o.text));
+        /* A required list we can't answer gets Yes or its first real option so the form can go
+           — never for gender / salutation / race / disability / veteran and the like. */
+        const fl = foldText(englishLabel(lbl));
+        const guessable = !SENSITIVE_QUESTION_RE.test(fl) && !/\b(gender|salutation|title|prefix|pronoun|ethnic|race|nationality|citizenship)\b/.test(fl);
+        const fallback = chosen || (guessable ? (bestSelectOption(el, 'yes') ||
+                         $$('option', el).find(o => o.value && o.value !== '' && !isPlaceholderOption(o))) : null);
         if (fallback) {
           el.value = fallback.value;
           el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -7435,11 +7625,11 @@
     }
 
     /* ── T41: Multi-step intermediate advance ── */
-    const ADVANCE_RE = /^(next|continue|next\s+step|proceed|review|go\s+to\s+review|save\s+and\s+continue|save\s+&\s+continue|save\s+and\s+next|save\s+&\s+next|to\s+the\s+next\s+step)$/i;
+    const ADVANCE_RE = /^(next|continue|next\s+step|proceed|review|go\s+to\s+review|save\s+and\s+continue|save\s+&\s+continue|save\s+and\s+next|save\s+&\s+next|to\s+the\s+next\s+step|weiter|fortfahren|n[aä]chster\s+schritt|speichern\s+und\s+weiter|dalej|kontynuuj|nast[eę]pny(\s+krok)?|n[aä]sta|forts[aä]tt|n[aæ]ste|forts[aæ]t|neste|fortsett|edasi|j[aä]tka|suivant|continuer|[eé]tape\s+suivante|volgende|doorgaan|verder|siguiente|continuar|avanti|prosegui|continua|seuraava|jatka)$/i;
     /* These are TERMINAL — don't click them in the intermediate pass
        (T43 / T27 handle them). Listed so ADVANCE_RE doesn't pick them up
        via partial overlap. */
-    const TERMINAL_RE = /^(submit(\s+application)?|send\s+application|complete\s+application|finish(\s+application)?|apply\s+now|confirm\s+and\s+submit|submit\s+my\s+application)$/i;
+    const TERMINAL_RE = /^(submit(\s+application)?|send\s+application|complete\s+application|finish(\s+application)?|apply\s+now|confirm\s+and\s+submit|submit\s+my\s+application|absenden|abschicken|einreichen|bewerbung\s+(absenden|abschicken|senden|einreichen)|jetzt\s+(absenden|bewerben)|wy[sś]lij(\s+(aplikacj[eę]|zg[lł]oszenie|formularz))?|skicka(\s+ans[oö]kan)?|send\s+ans[oø]gning|indsend(\s+ans[oø]gning)?|send\s+s[oø]knad|saada(\s+avaldus)?|esita\s+avaldus|envoyer(\s+(ma\s+)?candidature)?|soumettre(\s+(ma\s+)?candidature)?|versturen|verzenden|sollicitatie\s+versturen|enviar(\s+(solicitud|candidatura))?|invia(\s+candidatura)?|l[aä]het[aä](\s+hakemus)?)$/i;
 
     async function tickAdvance() {
       if (!await automationActive()) return;
@@ -8236,7 +8426,7 @@
 
   /* ── T11: OracleCloud autofill ───────────────────────────── */
   async function oracleAutofill() {
-    const isOracle = HOST.includes('oraclecloud.com') || HOST.includes('taleo.net') ||
+    const isOracle = HOST.includes('oraclecloud.com') || HOST.includes('oraclecloud.eu') || HOST === 'careers.oracle.com' || HOST.includes('taleo.net') ||
       !!$('#OracleFusionApp,oracle-apply-flow');
     if (!isOracle) return;
 
@@ -10683,7 +10873,7 @@
     const SUBMIT_GRACE_MS = 8_000;    // wait this long after submit before declaring success
     const CONFIRM_WAIT_MS = 30_000;   // keep looking for a REAL confirmation this long after submit
     const VALIDATION_STUCK_MS = 50_000; // validation errors persisting this long → fail fast
-    const SUCCESS_TEXT_RE = /application\s+(was\s+|has\s+been\s+)?(submitted|received|complete|sent)\b|thank\s+you\s+for\s+(applying|your\s+application|your\s+interest)|we['’]ve\s+received\s+your\s+application|we\s+have\s+received\s+your\s+application|your\s+application\s+has\s+been\s+(received|submitted)|application\s+successful/i;
+    const SUCCESS_TEXT_RE = /application\s+(was\s+|has\s+been\s+)?(submitted|received|complete|sent)\b|thank\s+you\s+for\s+(applying|your\s+application|your\s+interest)|we['’]ve\s+received\s+your\s+application|we\s+have\s+received\s+your\s+application|your\s+application\s+has\s+been\s+(received|submitted)|application\s+successful|vielen\s+dank\s+f[uü]r\s+(ihre|deine)\s+bewerbung|(ihre|deine)\s+bewerbung\s+(wurde|ist)\s+(erfolgreich\s+)?(versendet|verschickt|eingegangen|[uü]bermittelt|abgeschickt)|bewerbung\s+erfolgreich|dzi[eę]kujemy\s+za\s+(aplikacj[eę]|zg[lł]oszenie|przes[lł]anie)|twoja\s+aplikacja\s+zosta[lł]a\s+wys[lł]ana|tack\s+f[oö]r\s+din\s+ans[oö]kan|tak\s+for\s+din\s+ans[oø]gning|takk\s+for\s+din\s+s[oø]knad|t[aä]name\s+kandideerimast|ait[aä]h,?\s+sinu\s+avaldus|merci\s+pour\s+votre\s+candidature|votre\s+candidature\s+a\s+(bien\s+)?[eé]t[eé]\s+(envoy[eé]e|transmise|re[cç]ue)|bedankt\s+voor\s+(je|uw)\s+sollicitatie|(je|uw)\s+sollicitatie\s+is\s+(verzonden|ontvangen)|gracias\s+por\s+(tu|su)\s+(candidatura|solicitud|postulaci[oó]n)|grazie\s+per\s+(la\s+tua|la\s+sua)\s+candidatura|kiitos\s+hakemuksestasi/i;
     const SUCCESS_URL_RE  = /(thank|success|confirm|complete|received|submitted|done)/i;
     const FAILURE_TEXT_RE = /(already\s+applied|application\s+already\s+submitted|you\s+have\s+already\s+applied|no\s+application\s+(form|available)|job\s+is\s+no\s+longer\s+available|this\s+position\s+is\s+closed|posting\s+is\s+closed|application\s+window\s+has\s+closed|page\s+not\s+found|404)/i;
 
@@ -10720,9 +10910,22 @@
       } catch (_) { return false; }
     }
 
+    /* "Confirm your email to send your application" (Teamtailor's
+       /applications/email_verification_needed, and others): NOT sent yet, though the page
+       thanks you. */
+    function emailVerificationNeeded() {
+      try {
+        if (/email[_-]?verification|verify[_-]?(your[_-]?)?e-?mail|confirm[_-]?(your[_-]?)?e-?mail/i.test(location.pathname)) return true;
+        const t = (document.body && document.body.innerText || '').slice(0, 4000);
+        return /(confirm|verify)\s+your\s+e-?mail(\s+address)?\s+(to|in order to)\s+(complete|submit|finish|send|finali[sz]e)\s+your\s+application|(we('ve|\s+have)\s+)?sent\s+you\s+an?\s+(e-?mail|link)[^.]{0,80}(confirm|verify)[^.]{0,60}application|your\s+application\s+(is\s+not|isn'?t|won'?t\s+be)\s+(sent|submitted|complete)[^.]{0,40}until|best[aä]tige(n\s+sie)?\s+(ihre|deine)\s+e-?mail/i.test(t);
+      } catch (_) { return false; }
+    }
     function pageHasSuccess() {
       try {
+        if (emailVerificationNeeded()) return false;
         if (SUCCESS_URL_RE.test(location.pathname.toLowerCase())) return true;
+        /* Steps named in the query: Rippling's ?step=confirmation. */
+        if (/[?&]step=(confirmation|success|thank[-_]?you|complete)\b/i.test(location.search)) return true;
         const t = (document.body && document.body.innerText || '').slice(0, 4000);
         return SUCCESS_TEXT_RE.test(t);
       } catch (_) { return false; }
@@ -10990,6 +11193,9 @@
            watching for a real confirmation for CONFIRM_WAIT_MS before
            settling, and when it never comes we still advance but record
            confirmed:false so the Queue Manager can show the truth. */
+        if (emailVerificationNeeded()) {
+          return advance(job, 'failed', 'not sent yet — the site emailed you a link: open it to send this application');
+        }
         if (pageHasSuccess()) {
           await qaCommit('queue job confirmed');   // before the manager closes this tab
           return advance(job, 'applied', '', { confirmed: true, confirmedBy: 'confirmation page detected' });
