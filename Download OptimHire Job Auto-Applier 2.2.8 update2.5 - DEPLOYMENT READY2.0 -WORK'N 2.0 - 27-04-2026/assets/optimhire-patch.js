@@ -139,7 +139,7 @@
          board — so dozens of frames per page ran the full machinery.
          An unknown ATS's iframe loses nothing important: the top frame
          still handles the page. */
-      const ATS_HOST_RE = /(greenhouse|lever\.co|breezy|workday|icims|taleo|oraclecloud|smartrecruiters|ashbyhq|bamboohr|jobvite|workable|paylocity|jazzhr|resumatorapi|teamtailor|ziprecruiter|manatal|bullhorn|hiring\.cafe|gohire|forhyre|careers-page|gh-widget|successfactors|sapsf|ultipro|avature|recruitee|pinpoint|rippling|applytojob|brassring|\.adp\.com|zohorecruit|personio|homerun|catsone|dover\.com|gusto\.com|careerpuck|jobs\.gem\.com|trakstar|join\.com|dayforcehcm|factorialhr)/i;
+      const ATS_HOST_RE = /(softgarden|heyrecruit|careers\.hibob|hr-manager|jobylon|teamdash|traffit|people-jobs|revolutpeople|isolvedhire|talemetry|comeet|hana\.ondemand|greenhouse|lever\.co|breezy|workday|icims|taleo|oraclecloud|smartrecruiters|ashbyhq|bamboohr|jobvite|workable|paylocity|jazzhr|resumatorapi|teamtailor|ziprecruiter|manatal|bullhorn|hiring\.cafe|gohire|forhyre|careers-page|gh-widget|successfactors|sapsf|ultipro|avature|recruitee|pinpoint|rippling|applytojob|brassring|\.adp\.com|zohorecruit|personio|homerun|catsone|dover\.com|gusto\.com|careerpuck|jobs\.gem\.com|trakstar|join\.com|dayforcehcm|factorialhr)/i;
       if (!ATS_HOST_RE.test(h)) {
         /* Quietly no-op in non-ATS iframes (analytics, ads, etc.) */
         return;
@@ -955,6 +955,8 @@
     'smartrecruiters.com': 'SmartRecruiters',
     'ashbyhq.com':         'Ashby',
     'bamboohr.com':        'BambooHR',
+    'apply.app.jobvite.com': 'Talemetry',  // Jobvite's newer apply flow (Talemetry) — before jobvite.com
+    'apply.talemetry.com':  'Talemetry',
     'jobvite.com':         'Jobvite',
     'apply.workable.com':  'Workable',
     'jobs.workable.com':   'Workable',   // v2.4.2: Workable also uses jobs.workable.com
@@ -1017,6 +1019,28 @@
     'join.com':             'JOIN',
     'dayforcehcm.com':      'Dayforce',
     'factorialhr.com':      'Factorial',
+    /* More company application systems, so autofill starts on them too (sites LikeRemote fills). */
+    'comeet.co':            'Comeet',
+    'comeet.com':           'Comeet',
+    'careers-page.com':     'Manatal',     // Manatal's career pages
+    'isolvedhire.com':      'isolved',
+    'softgarden.io':        'Softgarden',
+    'heyrecruit.de':        'heyrecruit',
+    'careers.hibob.com':    'HiBob',
+    'hr-manager.net':       'HRManager',
+    'jobylon.com':          'Jobylon',
+    'teamdash.com':         'Teamdash',
+    'traffit.com':          'Traffit',
+    'people-jobs.com':      'RevolutPeople',
+    'revolutpeople.com':    'RevolutPeople',
+    'sapsf.com':            'SuccessFactors',
+    'sapsf.eu':             'SuccessFactors',
+    'myworkdayjobs-impl.com': 'Workday',
+    'myworkdaysite.com':    'Workday',
+    'zohorecruit.ca':       'ZohoRecruit',
+    'zohorecruit.com.au':   'ZohoRecruit',
+    'zohorecruit.com.cn':   'ZohoRecruit',
+    'zohorecruit.jp':       'ZohoRecruit',
   };
 
   const HOST = location.hostname.toLowerCase().replace(/^www\./, '');
@@ -1046,7 +1070,11 @@
     }
     return false;
   }
-  const _rawATS = Object.entries(ATS_DOMAINS)
+  /* Sites known by their address rather than their host: Google's own job applications, and
+     SAP's Career Cockpit (candidatecareercockpit-<id>.dispatcher.hana.ondemand.com). */
+  const _pathATS = HOST === 'google.com' && /^\/about\/careers\/applications/.test(location.pathname) ? 'GoogleCareers'
+    : /^candidatecareercockpit-[a-z0-9]+\.dispatcher\.hana\.ondemand\.com$/.test(HOST) ? 'CareerCockpit' : null;
+  const _rawATS = _pathATS || Object.entries(ATS_DOMAINS)
     .find(([domain]) => HOST.includes(domain))?.[1] || null;
   // LinkedIn: only activate on /jobs path — not on feeds, profiles, or messaging
   const CURRENT_ATS = _rawATS === 'LinkedIn'
@@ -4995,7 +5023,7 @@
     const ats = [[/greenhouse\.io|grnh\.se/, 0], [/workable/, 1], [/smartrecruiters/, 2], [/myworkdayjobs|myworkdaysite|myworkday\.com|workdayjobs|\.workday\.com/, 3],
       [/oraclecloud/, 4], [/icims/, 5], [/lever\.co/, 6], [/ashbyhq/, 7], [/bamboohr/, 8], [/jobvite/, 9], [/teamtailor/, 10], [/recruitee/, 11],
       [/breezy\.hr/, 12], [/jazzhr|resumatorapi|applytojob/, 13], [/successfactors|sapsf/, 14], [/pinpointhq/, 15], [/rippling/, 16],
-      [/comeet/, 17], [/personio/, 18], [/freshteam|manatal|recooty|gohire|forhyre|homerun|dover|jobs\.gem\.com|join\.com|factorialhr/, 19],
+      [/comeet/, 17], [/personio/, 18], [/freshteam|manatal|careers-page\.com|recooty|gohire|forhyre|homerun|dover|jobs\.gem\.com|join\.com|factorialhr|softgarden|heyrecruit|careers\.hibob|hr-manager|jobylon|teamdash|traffit|people-jobs|revolutpeople|isolvedhire|talemetry|zohorecruit/, 19],
       [/taleo/, 20], [/paylocity|ultipro|ukg\.com|adp\.com|avature|bullhorn|dayforcehcm|brassring/, 21]];
     const lu = String(u).toLowerCase();
     for (const [re, r] of ats) if (re.test(lu)) return r;

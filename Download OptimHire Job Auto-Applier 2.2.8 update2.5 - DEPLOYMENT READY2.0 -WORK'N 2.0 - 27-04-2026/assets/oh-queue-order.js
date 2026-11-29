@@ -25,7 +25,7 @@
   var ATS_ORDER = [/greenhouse\.io|grnh\.se/, /workable/, /smartrecruiters/, /myworkdayjobs|myworkdaysite|myworkday\.com|workdayjobs|\.workday\.com/,
     /oraclecloud/, /icims/, /lever\.co/, /ashbyhq/, /bamboohr/, /jobvite/, /teamtailor/, /recruitee/, /breezy\.hr/, /jazzhr|resumatorapi|applytojob/,
     /successfactors|sapsf/, /pinpointhq/, /rippling/, /comeet/, /personio/,
-    /freshteam|manatal|recooty|gohire|forhyre|homerun|dover\.com|jobs\.gem\.com|join\.com|factorialhr|careerpuck|trakstar/,
+    /freshteam|manatal|careers-page\.com|recooty|gohire|forhyre|homerun|dover\.com|jobs\.gem\.com|join\.com|factorialhr|careerpuck|trakstar|softgarden|heyrecruit|careers\.hibob|hr-manager|jobylon|teamdash|traffit|people-jobs|revolutpeople|isolvedhire|talemetry|zohorecruit/,
     /taleo/, /paylocity|ultipro|ukg\.com|adp\.com|avature|bullhorn|dayforcehcm|brassring|csod\.com|paycom|paycor|zohorecruit/];
   var BOARD_HOST_RE = new RegExp('(^|\\.)(' + [
     'linkedin', 'indeed', 'glassdoor', 'ziprecruiter', 'adzuna', 'dice', 'monster', 'totaljobs', 'cwjobs', 'jobsite', 'cv-library',
