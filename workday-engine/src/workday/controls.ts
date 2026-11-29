@@ -61,7 +61,48 @@ function inputIn(el: HTMLElement): HTMLInputElement | HTMLTextAreaElement | null
 /** [oh] Workday's robots-only box on its sign-in and account forms (data-automation-id "beecatcher",
  *  name "website", "This input is for robots only…"): anything typed there marks the visitor a bot. */
 export function isBotTrap(el: Element): boolean {
-  return el.getAttribute("data-automation-id") === "beecatcher" || /robots only|do not enter if you'?re human/i.test(el.getAttribute("aria-label") || "");
+  if (el.getAttribute("data-automation-id") === "beecatcher") return true;
+  if (/robots only|do not enter if you'?re human|leave (this )?(field )?(blank|empty)/i.test(el.getAttribute("aria-label") || "")) return true;
+  // Other honeypots: named like one, and kept out of sight (hidden inline, or pushed off-screen).
+  const id = `${el.getAttribute("name") || ""} ${el.id || ""} ${el.getAttribute("data-automation-id") || ""}`;
+  if (!/honey ?pot|bot ?catcher|leave ?blank|do ?not ?fill|dont ?fill/i.test(id)) return false;
+  const st = (el as HTMLElement).style;
+  const r = (el as HTMLElement).getBoundingClientRect?.();
+  return st?.display === "none" || st?.visibility === "hidden" || st?.opacity === "0" || (!!r && (r.right < 0 || r.bottom < 0 || r.width <= 1 || r.height <= 1));
+}
+
+/* ---------------- the page-world bridge (assets/wd-bridge.js) ---------------- */
+
+export type BridgeReply = { ok: boolean; options?: string[]; label?: string; value?: string; error?: string };
+let bridgeSeq = 0;
+
+/** Ask wd-bridge.js (running in the page's own world) to set `el` through Workday's React
+ *  handlers: "date", "select", "options", "search". null when the bridge isn't on this page or
+ *  doesn't answer in time — the caller then fills the field the way it always did. */
+export async function bridgeCall(el: HTMLElement, verb: "date" | "select" | "options" | "search", value = "", timeout = 6000): Promise<BridgeReply | null> {
+  if (document.documentElement.getAttribute("data-oh-wdb") !== "1") return null;
+  const id = `${Date.now().toString(36)}.${++bridgeSeq}`;
+  el.removeAttribute("data-oh-wdb-res");
+  el.setAttribute("data-oh-wdb-req", JSON.stringify({ id, verb, value }));
+  el.dispatchEvent(new CustomEvent("oh-wdb", { bubbles: true, composed: true }));
+  el.removeAttribute("data-oh-wdb-req");
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const raw = el.getAttribute("data-oh-wdb-res");
+    if (raw) {
+      try {
+        const r = JSON.parse(raw) as BridgeReply & { id?: string };
+        if (r.id === id) {
+          el.removeAttribute("data-oh-wdb-res");
+          return r;
+        }
+      } catch {
+        /* half-written: read again */
+      }
+    }
+    await sleep(50);
+  }
+  return null;
 }
 
 export function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -219,11 +260,12 @@ export async function selectDropdown(target: HTMLElement, wanted: string, min = 
     key(btn, "ArrowDown");
     list = await waitFor(() => openListbox(btn), 2000).catch(() => null);
   }
-  if (!list) return false;
+  if (!list) return bridgeSelect(target, btn, wanted, min);
   const match = optionIn(list, wanted, min) ?? (await findInLongList(btn, wanted, min));
   if (!match) {
     await closeListbox(btn);
-    return false;
+    // The popup only renders the rows in view: the list's full options come from the page.
+    return bridgeSelect(target, btn, wanted, min);
   }
   const wantText = text(match);
   match.scrollIntoView?.({ block: "nearest" });
@@ -250,7 +292,31 @@ export async function selectDropdown(target: HTMLElement, wanted: string, min = 
       await waitStable(250, 4000);
     } else await closeListbox(btn);
   }
-  return !!dropdownValue(target) && similarity(wantText, dropdownValue(target)) >= 0.85;
+  if (!!dropdownValue(target) && similarity(wantText, dropdownValue(target)) >= 0.85) return true;
+  if (openListbox(btn)) await closeListbox(btn);
+  return bridgeSelect(target, btn, wantText, Math.max(min, 0.85));
+}
+
+/** Pick `wanted` from the dropdown's whole option list, through the list's own handler (wd-bridge.js). */
+async function bridgeSelect(target: HTMLElement, btn: HTMLElement, wanted: string, min: number): Promise<boolean> {
+  const all = await bridgeCall(btn, "options", "", 3000);
+  if (!all?.ok || !all.options?.length) return false;
+  const opts = all.options.filter((o) => o && !/^select one$/i.test(o));
+  let pick = "";
+  if (wanted === "decline") pick = opts.find((o) => DECLINE_RX.test(o)) ?? "";
+  else {
+    let score = 0;
+    for (const o of opts) {
+      const sc = similarity(wanted, o);
+      if (sc > score || (sc === score && pick && o.length < pick.length)) [pick, score] = [o, sc];
+    }
+    if (score < min) pick = "";
+  }
+  if (!pick) return false;
+  await bridgeCall(btn, "select", pick, 6000);
+  await sleep(120);
+  await waitStable(250, 3000);
+  return !!dropdownValue(target) && similarity(pick, dropdownValue(target)) >= 0.85;
 }
 
 export function dropdownOptions(btn?: HTMLElement | null): string[] {
@@ -262,6 +328,9 @@ export function dropdownOptions(btn?: HTMLElement | null): string[] {
 export async function readDropdownOptions(target: HTMLElement): Promise<string[]> {
   const btn = dropdownButton(target);
   if (!btn) return [];
+  // The popup renders only the rows in view; the page holds the whole list.
+  const all = await bridgeCall(btn, "options", "", 3000);
+  if (all?.ok && all.options?.length) return all.options.filter((o) => o && !/^select one$/i.test(o));
   if (!openListbox(btn)) await humanClick(btn);
   await waitFor(() => openListbox(btn), 3000).catch(() => null);
   const out = dropdownOptions(btn).filter((o) => !/^select one$/i.test(o));
@@ -364,10 +433,13 @@ export async function multiselectPick(
   for (const term of terms) {
     await humanClick(input);
     // A folder-style list opens on a click; a search needs the text, then Enter (typing alone lists nothing).
-    setNativeValue(input, opts.path ? "" : term);
-    if (!opts.path) {
+    if (opts.path) setNativeValue(input, "");
+    else {
+      // Enter must reach Workday's handler with keyCode 13, which only the page's own world can send.
+      setNativeValue(input, term);
       await sleep(150);
-      pressEnter(input);
+      const r = await bridgeCall(input, "search", term, 2000);
+      if (!r?.ok) pressEnter(input);
     }
     await sleep(250);
     // Enter can select whatever row is highlighted (it picked "Accounting" for Field of Study).
@@ -561,6 +633,15 @@ export async function setDate(target: HTMLElement, ym: string): Promise<boolean>
     return (await setText(target, parts.join(masked ? "/" : ""))) && !invalidDate(target);
   }
   if (year) blur(year);
+  // What shows in the boxes isn't always in Workday's form model ("required" on Next, a date
+  // that reverts): commit it through the field's own controller as well.
+  if ((month || year) && y) {
+    const r = await bridgeCall(target, "date", ym, 4000);
+    if (r?.ok) {
+      await sleep(80);
+      if (!invalidDate(target)) return true;
+    }
+  }
   if (ok && invalidDate(target)) {
     // Retype the digits once (Workday's own advice: select all and type the digits again).
     if (month && m) {

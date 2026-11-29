@@ -489,7 +489,7 @@
     pageHeader: ["pageHeader"],
     next: ["pageFooterNextButton", "bottom-navigation-next-button", "btnNext", "btnSubmit"],
     back: ["pageFooterBackButton", "bottom-navigation-back-button"],
-    errorBanner: ["errorBanner", "errorSection"],
+    errorBanner: ["errorBanner", "errorSection", "errorHeading"],
     errorMessage: ["errorMessage", "inputAlert"],
     spinner: ["loadingSpinner", "wd-LoadingPanel"],
     // Generic controls
@@ -510,8 +510,8 @@
     lastName: ["legalNameSection_lastName", "formField-legalName--lastName", "infoLastName"],
     preferredCheck: ["preferredNameCheckbox", "formField-preferredCheck"],
     preferredFirst: ["preferredNameSection_firstName", "formField-preferredName--firstName", "infoPreferredName"],
-    address1: ["addressSection_addressLine1", "formField-address--addressLine1", "public-site-address-address-1"],
-    address2: ["addressSection_addressLine2", "formField-address--addressLine2", "public-site-address-address-2"],
+    address1: ["addressSection_addressLine1", "formField-address--addressLine1", "public-site-address-address-1", "addressSection_addressLine1Local", "formField-addressLine1Local"],
+    address2: ["addressSection_addressLine2", "formField-address--addressLine2", "public-site-address-address-2", "addressSection_addressLine2Local", "formField-addressLine2Local"],
     city: ["addressSection_city", "formField-address--city", "public-site-address-city", "public-site-address-locality"],
     region: ["addressSection_countryRegion", "formField-address--countryRegion", "public-site-address-us-state-input-base"],
     postal: ["addressSection_postalCode", "formField-address--postalCode", "public-site-address-postal-code", "public-site-address-zip"],
@@ -540,7 +540,7 @@
     gpaF: ["gradeAverage", "formField-gradeAverage", "educationHistoryGpa"],
     certNameF: ["certification", "formField-certification"],
     langF: ["language", "formField-language"],
-    nativeF: ["nativeLanguage", "formField-nativeLanguage"],
+    nativeF: ["nativeLanguage", "formField-nativeLanguage", "formField-native"],
     urlF: ["url", "formField-url"],
     dateMonth: ["dateSectionMonth-input"],
     dateDay: ["dateSectionDay-input"],
@@ -799,7 +799,38 @@
     return q('textarea, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"])', el);
   }
   function isBotTrap(el) {
-    return el.getAttribute("data-automation-id") === "beecatcher" || /robots only|do not enter if you'?re human/i.test(el.getAttribute("aria-label") || "");
+    if (el.getAttribute("data-automation-id") === "beecatcher") return true;
+    if (/robots only|do not enter if you'?re human|leave (this )?(field )?(blank|empty)/i.test(el.getAttribute("aria-label") || "")) return true;
+    const id = `${el.getAttribute("name") || ""} ${el.id || ""} ${el.getAttribute("data-automation-id") || ""}`;
+    if (!/honey ?pot|bot ?catcher|leave ?blank|do ?not ?fill|dont ?fill/i.test(id)) return false;
+    const st = el.style;
+    const r = el.getBoundingClientRect?.();
+    return st?.display === "none" || st?.visibility === "hidden" || st?.opacity === "0" || !!r && (r.right < 0 || r.bottom < 0 || r.width <= 1 || r.height <= 1);
+  }
+  var bridgeSeq = 0;
+  async function bridgeCall(el, verb, value = "", timeout = 6e3) {
+    if (document.documentElement.getAttribute("data-oh-wdb") !== "1") return null;
+    const id = `${Date.now().toString(36)}.${++bridgeSeq}`;
+    el.removeAttribute("data-oh-wdb-res");
+    el.setAttribute("data-oh-wdb-req", JSON.stringify({ id, verb, value }));
+    el.dispatchEvent(new CustomEvent("oh-wdb", { bubbles: true, composed: true }));
+    el.removeAttribute("data-oh-wdb-req");
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      const raw = el.getAttribute("data-oh-wdb-res");
+      if (raw) {
+        try {
+          const r = JSON.parse(raw);
+          if (r.id === id) {
+            el.removeAttribute("data-oh-wdb-res");
+            return r;
+          }
+        } catch {
+        }
+      }
+      await sleep(50);
+    }
+    return null;
   }
   function setNativeValue(el, value) {
     if (value && isBotTrap(el)) return;
@@ -924,11 +955,11 @@
       key(btn, "ArrowDown");
       list = await waitFor(() => openListbox(btn), 2e3).catch(() => null);
     }
-    if (!list) return false;
+    if (!list) return bridgeSelect(target, btn, wanted, min);
     const match = optionIn(list, wanted, min) ?? await findInLongList(btn, wanted, min);
     if (!match) {
       await closeListbox(btn);
-      return false;
+      return bridgeSelect(target, btn, wanted, min);
     }
     const wantText = text(match);
     match.scrollIntoView?.({ block: "nearest" });
@@ -953,7 +984,29 @@
         await waitStable(250, 4e3);
       } else await closeListbox(btn);
     }
-    return !!dropdownValue(target) && similarity(wantText, dropdownValue(target)) >= 0.85;
+    if (!!dropdownValue(target) && similarity(wantText, dropdownValue(target)) >= 0.85) return true;
+    if (openListbox(btn)) await closeListbox(btn);
+    return bridgeSelect(target, btn, wantText, Math.max(min, 0.85));
+  }
+  async function bridgeSelect(target, btn, wanted, min) {
+    const all = await bridgeCall(btn, "options", "", 3e3);
+    if (!all?.ok || !all.options?.length) return false;
+    const opts = all.options.filter((o) => o && !/^select one$/i.test(o));
+    let pick2 = "";
+    if (wanted === "decline") pick2 = opts.find((o) => DECLINE_RX2.test(o)) ?? "";
+    else {
+      let score = 0;
+      for (const o of opts) {
+        const sc = similarity(wanted, o);
+        if (sc > score || sc === score && pick2 && o.length < pick2.length) [pick2, score] = [o, sc];
+      }
+      if (score < min) pick2 = "";
+    }
+    if (!pick2) return false;
+    await bridgeCall(btn, "select", pick2, 6e3);
+    await sleep(120);
+    await waitStable(250, 3e3);
+    return !!dropdownValue(target) && similarity(pick2, dropdownValue(target)) >= 0.85;
   }
   function dropdownOptions(btn) {
     const list = openListbox(btn);
@@ -962,6 +1015,8 @@
   async function readDropdownOptions(target) {
     const btn = dropdownButton(target);
     if (!btn) return [];
+    const all = await bridgeCall(btn, "options", "", 3e3);
+    if (all?.ok && all.options?.length) return all.options.filter((o) => o && !/^select one$/i.test(o));
     if (!openListbox(btn)) await humanClick(btn);
     await waitFor(() => openListbox(btn), 3e3).catch(() => null);
     const out = dropdownOptions(btn).filter((o) => !/^select one$/i.test(o));
@@ -1036,10 +1091,12 @@
     const before = multiselectSelected(target).length;
     for (const term of terms) {
       await humanClick(input);
-      setNativeValue(input, opts.path ? "" : term);
-      if (!opts.path) {
+      if (opts.path) setNativeValue(input, "");
+      else {
+        setNativeValue(input, term);
         await sleep(150);
-        pressEnter(input);
+        const r = await bridgeCall(input, "search", term, 2e3);
+        if (!r?.ok) pressEnter(input);
       }
       await sleep(250);
       if (!opts.path && !opts.fallbackFirst) await dropWrongPicks(target, before, wanted, term, min);
@@ -1201,6 +1258,13 @@
       return await setText(target, parts.join(masked ? "/" : "")) && !invalidDate(target);
     }
     if (year) blur(year);
+    if ((month || year) && y) {
+      const r = await bridgeCall(target, "date", ym2, 4e3);
+      if (r?.ok) {
+        await sleep(80);
+        if (!invalidDate(target)) return true;
+      }
+    }
     if (ok && invalidDate(target)) {
       if (month && m) {
         setNativeValue(month, "");
@@ -1437,10 +1501,12 @@
   }
   function errorMessages() {
     const out = [];
-    const banner = byAid("errorBanner");
+    let banner = byAid("errorBanner");
+    if (banner?.getAttribute("data-automation-id") === "errorHeading" && banner.parentElement) banner = banner.parentElement;
     if (banner) {
       for (const b of qa("button, a, li", banner)) {
-        const t = text(b);
+        const said = b.getAttribute("aria-describedby");
+        const t = text(b) || (said ? text(document.getElementById(said)) : "");
         if (t && !out.some((o) => o.text === t)) out.push({ text: t, el: b });
       }
       if (!out.length && text(banner)) out.push({ text: text(banner), el: banner });
@@ -2463,8 +2529,9 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     const cv = pickCv(ctx);
     const cl = pickCoverLetter(ctx);
     const labelFor = (i) => labelOf(containerOf(i)) || text(i.closest("section, fieldset")?.querySelector("h2,h3,h4,legend"));
-    const clInput = inputs.find((i) => /cover/i.test(labelFor(i)));
-    const cvInput = inputs.find((i) => i !== clInput && /resume|cv|attach/i.test(labelFor(i) + " resume")) ?? inputs[0];
+    const clInput = inputs.find((i) => /cover|anschreiben|lettre de motivation|carta de presentaci/i.test(labelFor(i)));
+    const otherDoc = (i) => /transcript|certificat|diploma|passport|visa\b|work permit|portfolio|writing sample|reference letter|identity|id card/i.test(labelFor(i)) || !!i.closest('[data-automation-id*="Questionnaire" i], [data-fkit-id*="Questionnaire" i], [id*="Questionnaire" i]');
+    const cvInput = inputs.find((i) => i !== clInput && /r[eé]sum[eé]|\bcv\b|curriculum|lebenslauf/i.test(labelFor(i))) ?? inputs.find((i) => i !== clInput && !otherDoc(i)) ?? null;
     if (cv && cvInput) {
       const root2 = cvInput.closest("section, fieldset, [data-automation-id^='formField-']") ?? document;
       const names = uploadedFileNames(root2);
@@ -2578,13 +2645,19 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       ctx.log(`Skills: ${added} added`);
     }
     await uploadDocuments(ctx);
-    const sites = [field("linkedin") ? "" : p.personal.linkedin, p.personal.github, p.personal.website].filter(Boolean);
+    const li = linkedinUrl(p.personal.linkedin);
+    const sites = [field("linkedin") ? "" : li, p.personal.github, p.personal.website].filter(Boolean);
     const web = section("webSection", /^(websites?|webseiten?|sites? web|sitios web|sites|siti web|websites?|strony)/iu);
     if (web && sites.length) {
       const bs = await ensureBlockCount(ctx, web, "urlF", sites.length);
       for (let i = 0; i < Math.min(bs.length, sites.length); i++) await fill(ctx, "urlF", sites[i], bs[i]);
     }
-    await fill(ctx, "linkedin", p.personal.linkedin);
+    await fill(ctx, "linkedin", li);
+  }
+  function linkedinUrl(v) {
+    const t = (v ?? "").trim();
+    const m = t.match(/linkedin\.com\/(?:in|pub|company)\/[^?#\s]+/i);
+    return m ? "https://www." + m[0].replace(/\/+$/, "") : t;
   }
   async function resumeUpload(ctx) {
     const input = byAid("fileInput") ?? q('input[type="file"]');
@@ -2691,6 +2764,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       if (open.length) await hooks.prefetch(open).catch(() => {
       });
     }
+    const written = [];
     for (const c of containers) {
       if (handled.has(c)) continue;
       if (containers.some((o) => o !== c && o.contains(c) && handled.has(o))) continue;
@@ -2708,14 +2782,44 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         continue;
       }
       await pace(ctx);
-      const ok = await writeValue(c, ans.answer).catch(() => false);
+      const answer = numericBox(c) ? numberOnly(ans.answer) : ans.answer;
+      const ok = await writeValue(c, answer).catch(() => false);
       if (ok) {
-        if (ans.source === "llm") ctx.run.llmFilled.push({ label, answer: ans.answer });
-        ctx.log(`${label} → ${ans.answer.slice(0, 60)} (${ans.source})`);
+        if (ans.source === "llm") ctx.run.llmFilled.push({ label, answer });
+        ctx.log(`${label} → ${answer.slice(0, 60)} (${ans.source})`);
+        written.push({ c, label, required });
       } else if (required) {
-        ctx.flag(label, `Couldn't set "${ans.answer.slice(0, 40)}"`);
+        ctx.flag(label, `Couldn't set "${answer.slice(0, 40)}"`);
       }
     }
+    await checkFieldAlerts(ctx, written);
+  }
+  function numericBox(c) {
+    const i = q("input", c);
+    if (!i || q("textarea", c)) return false;
+    return i.type === "number" || i.inputMode === "numeric" || i.inputMode === "decimal" || /^[A-Za-z]+Questionnaire--[0-9a-f]+$/.test(i.id);
+  }
+  function numberOnly(v) {
+    const m = v.replace(/(\d)[,\s'](?=\d{3}\b)/g, "$1").match(/-?\d+(?:[.,]\d+)?/);
+    return m ? m[0].replace(",", ".") : v;
+  }
+  async function checkFieldAlerts(ctx, written) {
+    if (!written.length) return;
+    const alertIn = (c) => qa(sel("errorMessage"), c).filter(isVisible).map(text).find(Boolean) ?? "";
+    await sleep(600);
+    let bad = written.filter((w) => w.c.isConnected && alertIn(w.c));
+    if (!bad.length) return;
+    await sleep(500);
+    bad = bad.filter((w) => w.c.isConnected && alertIn(w.c));
+    for (const w of bad) {
+      const msg = alertIn(w.c).slice(0, 120);
+      if (w.required) ctx.flag(w.label, `Workday says: ${msg}`);
+      else ctx.log(`"${w.label}": Workday says ${msg}`, "warn");
+    }
+  }
+  function newFieldsShown() {
+    const all = qa('[data-automation-id^="formField-"]').filter(isVisible);
+    return all.some((c) => !handled.has(c) && !all.some((o) => o !== c && o.contains(c) && handled.has(o)));
   }
   function reviewDiff(ctx) {
     const body = text(document.body).toLowerCase();
@@ -2956,6 +3060,11 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
   async function fillAndNext(ctx, handler) {
     if (handler) await handler(ctx);
     await genericFill(ctx);
+    for (let pass = 0; pass < 2; pass++) {
+      await waitStable(300, 3e3);
+      if (!newFieldsShown()) break;
+      await genericFill(ctx);
+    }
     await ctx.save();
     const flags = requiredFlagsHere(ctx);
     if (hooks.advance && !hooks.advance() && !flags.length) return pageFilled(ctx);

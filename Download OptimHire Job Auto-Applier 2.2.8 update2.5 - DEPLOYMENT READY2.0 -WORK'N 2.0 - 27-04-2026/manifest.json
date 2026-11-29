@@ -99,6 +99,21 @@
                 "https://*.workdayjobs.com/*"
             ],
             "js": [
+                "assets/wd-bridge.js"
+            ],
+            "all_frames": false,
+            "run_at": "document_start",
+            "css": [],
+            "world": "MAIN"
+        },
+        {
+            "matches": [
+                "https://*.myworkdayjobs.com/*",
+                "https://*.myworkdaysite.com/*",
+                "https://*.myworkday.com/*",
+                "https://*.workdayjobs.com/*"
+            ],
+            "js": [
                 "assets/wd-engine.js"
             ],
             "all_frames": false,

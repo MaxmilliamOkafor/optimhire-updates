@@ -17,6 +17,7 @@ import { addFlag, type Ctx } from "./context.js";
 import {
   fixFieldFromError,
   genericFill,
+  newFieldsShown,
   highlightSubmit,
   myExperience,
   myInformation,
@@ -184,6 +185,13 @@ function pageFilled(ctx: Ctx): StepResult {
 async function fillAndNext(ctx: Ctx, handler?: (c: Ctx) => Promise<void>): Promise<StepResult> {
   if (handler) await handler(ctx);
   await genericFill(ctx);
+  // [oh] An answer can reveal more questions ("If yes, please explain"): fill those before Next
+  // instead of finding them in Workday's error list afterwards.
+  for (let pass = 0; pass < 2; pass++) {
+    await waitStable(300, 3000);
+    if (!newFieldsShown()) break;
+    await genericFill(ctx);
+  }
   await ctx.save();
   const flags = requiredFlagsHere(ctx);
   if (hooks.advance && !hooks.advance() && !flags.length) return pageFilled(ctx); // [oh]

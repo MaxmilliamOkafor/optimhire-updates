@@ -177,10 +177,13 @@ export function scrapeJob(): JobPosting | null {
 
 export function errorMessages(): { text: string; el: HTMLElement }[] {
   const out: { text: string; el: HTMLElement }[] = [];
-  const banner = byAid("errorBanner");
+  let banner = byAid("errorBanner");
+  // [oh] Newer builds: an "errorHeading" with the list of errors beside it, not inside it.
+  if (banner?.getAttribute("data-automation-id") === "errorHeading" && banner.parentElement) banner = banner.parentElement;
   if (banner) {
     for (const b of qa("button, a, li", banner)) {
-      const t = text(b);
+      const said = b.getAttribute("aria-describedby");
+      const t = text(b) || (said ? text(document.getElementById(said)) : "");
       if (t && !out.some((o) => o.text === t)) out.push({ text: t, el: b });
     }
     if (!out.length && text(banner)) out.push({ text: text(banner), el: banner });

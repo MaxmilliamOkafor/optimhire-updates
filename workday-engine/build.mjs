@@ -35,3 +35,16 @@ await build({
   banner: { js: "/* wd-engine.js — built from workday-engine/ (npm run build). Do not edit here. */" },
   logLevel: "info",
 });
+
+// The engine's hand inside the page (manifest "world": "MAIN"): sets Workday's React widgets.
+await build({
+  entryPoints: [join(here, "src/bridge/wd-bridge.ts")],
+  outfile: join(root, deploy, "assets/wd-bridge.js"),
+  bundle: true,
+  format: "iife",
+  target: "chrome110",
+  charset: "utf8",
+  legalComments: "none",
+  banner: { js: "/* wd-bridge.js — built from workday-engine/src/bridge (npm run build). Do not edit here. */" },
+  logLevel: "info",
+});

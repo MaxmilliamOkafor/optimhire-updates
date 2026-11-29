@@ -511,8 +511,16 @@ async function uploadDocuments(ctx: Ctx) {
   const cv = pickCv(ctx);
   const cl = pickCoverLetter(ctx);
   const labelFor = (i: HTMLInputElement) => labelOf(containerOf(i)) || text(i.closest("section, fieldset")?.querySelector("h2,h3,h4,legend"));
-  const clInput = inputs.find((i) => /cover/i.test(labelFor(i)));
-  const cvInput = inputs.find((i) => i !== clInput && /resume|cv|attach/i.test(labelFor(i) + " resume")) ?? inputs[0];
+  const clInput = inputs.find((i) => /cover|anschreiben|lettre de motivation|carta de presentaci/i.test(labelFor(i)));
+  // [oh] The CV box: the one named for a CV, else the first box that isn't for another document
+  // (transcripts, certificates, passport / visa, portfolio) or for a screening question's own file.
+  const otherDoc = (i: HTMLInputElement) =>
+    /transcript|certificat|diploma|passport|visa\b|work permit|portfolio|writing sample|reference letter|identity|id card/i.test(labelFor(i)) ||
+    !!i.closest('[data-automation-id*="Questionnaire" i], [data-fkit-id*="Questionnaire" i], [id*="Questionnaire" i]');
+  const cvInput =
+    inputs.find((i) => i !== clInput && /r[eé]sum[eé]|\bcv\b|curriculum|lebenslauf/i.test(labelFor(i))) ??
+    inputs.find((i) => i !== clInput && !otherDoc(i)) ??
+    null;
 
   if (cv && cvInput) {
     const root = cvInput.closest("section, fieldset, [data-automation-id^='formField-']") ?? document;
@@ -644,13 +652,21 @@ export async function myExperience(ctx: Ctx): Promise<void> {
   await uploadDocuments(ctx);
 
   // No LinkedIn box on this tenant: LinkedIn goes in Websites, first.
-  const sites = [field("linkedin") ? "" : p.personal.linkedin, p.personal.github, p.personal.website].filter(Boolean);
+  const li = linkedinUrl(p.personal.linkedin);
+  const sites = [field("linkedin") ? "" : li, p.personal.github, p.personal.website].filter(Boolean);
   const web = section("webSection", /^(websites?|webseiten?|sites? web|sitios web|sites|siti web|websites?|strony)/iu);
   if (web && sites.length) {
     const bs = await ensureBlockCount(ctx, web, "urlF", sites.length);
     for (let i = 0; i < Math.min(bs.length, sites.length); i++) await fill(ctx, "urlF", sites[i], bs[i]);
   }
-  await fill(ctx, "linkedin", p.personal.linkedin);
+  await fill(ctx, "linkedin", li);
+}
+
+/** [oh] A LinkedIn profile as Workday's URL check takes it: https://www.linkedin.com/in/name, no trailing slash. */
+export function linkedinUrl(v: string | undefined): string {
+  const t = (v ?? "").trim();
+  const m = t.match(/linkedin\.com\/(?:in|pub|company)\/[^?#\s]+/i);
+  return m ? "https://www." + m[0].replace(/\/+$/, "") : t;
 }
 
 /* ---------------- Resume upload (Autofill with Resume) ---------------- */
@@ -776,6 +792,7 @@ export async function genericFill(ctx: Ctx): Promise<void> {
     }
     if (open.length) await hooks.prefetch(open).catch(() => {});
   }
+  const written: { c: HTMLElement; label: string; required: boolean }[] = [];
   for (const c of containers) {
     if (handled.has(c)) continue;
     // Skip containers nested inside one we already handled.
@@ -794,14 +811,53 @@ export async function genericFill(ctx: Ctx): Promise<void> {
       continue;
     }
     await pace(ctx);
-    const ok = await writeValue(c, ans.answer).catch(() => false);
+    const answer = numericBox(c) ? numberOnly(ans.answer) : ans.answer;
+    const ok = await writeValue(c, answer).catch(() => false);
     if (ok) {
-      if (ans.source === "llm") ctx.run.llmFilled.push({ label, answer: ans.answer });
-      ctx.log(`${label} → ${ans.answer.slice(0, 60)} (${ans.source})`);
+      if (ans.source === "llm") ctx.run.llmFilled.push({ label, answer });
+      ctx.log(`${label} → ${answer.slice(0, 60)} (${ans.source})`);
+      written.push({ c, label, required });
     } else if (required) {
-      ctx.flag(label, `Couldn't set "${ans.answer.slice(0, 40)}"`);
+      ctx.flag(label, `Couldn't set "${answer.slice(0, 40)}"`);
     }
   }
+  await checkFieldAlerts(ctx, written);
+}
+
+/** [oh] A questionnaire's one-line box (id "…Questionnaire--<hex>"): Workday takes a number only
+ *  there — free-text questions are text areas. */
+function numericBox(c: HTMLElement): boolean {
+  const i = q<HTMLInputElement>("input", c);
+  if (!i || q("textarea", c)) return false;
+  return i.type === "number" || i.inputMode === "numeric" || i.inputMode === "decimal" || /^[A-Za-z]+Questionnaire--[0-9a-f]+$/.test(i.id);
+}
+/** "€85,000 per year" → "85000"; "3.5 years" → "3.5"; text with no number stays as it is. */
+export function numberOnly(v: string): string {
+  const m = v.replace(/(\d)[,\s'](?=\d{3}\b)/g, "$1").match(/-?\d+(?:[.,]\d+)?/);
+  return m ? m[0].replace(",", ".") : v;
+}
+
+/** [oh] After the page is written, Workday's own complaint under a field ("inputAlert") means the
+ *  value didn't take: looked at once all fields are written (one wait, not one per field). */
+async function checkFieldAlerts(ctx: Ctx, written: { c: HTMLElement; label: string; required: boolean }[]) {
+  if (!written.length) return;
+  const alertIn = (c: HTMLElement) => qa(sel("errorMessage"), c).filter(isVisible).map(text).find(Boolean) ?? "";
+  await sleep(600);
+  let bad = written.filter((w) => w.c.isConnected && alertIn(w.c));
+  if (!bad.length) return;
+  await sleep(500);
+  bad = bad.filter((w) => w.c.isConnected && alertIn(w.c));
+  for (const w of bad) {
+    const msg = alertIn(w.c).slice(0, 120);
+    if (w.required) ctx.flag(w.label, `Workday says: ${msg}`);
+    else ctx.log(`"${w.label}": Workday says ${msg}`, "warn");
+  }
+}
+
+/** [oh] Fields on screen not yet looked at — questions an answer just revealed ("If yes, …"). */
+export function newFieldsShown(): boolean {
+  const all = qa('[data-automation-id^="formField-"]').filter(isVisible);
+  return all.some((c) => !handled.has(c) && !all.some((o) => o !== c && o.contains(c) && handled.has(o)));
 }
 
 /* ---------------- Review ---------------- */
