@@ -10,13 +10,14 @@
  */
 import { Aborted, NeedsHuman, byAid, humanClick, isVisible, labelOf, qa, setAbort, sleep, text, waitFor, waitStable } from "./dom.js";
 import { enableTrustedFallback, readValue } from "./controls.js";
-import { activeStepName, detectPage, errorMessages, isSubmitButton, jobKeyFor, nextButton, reqIdFromUrl, scrapeJob, tenantHost } from "./detect.js";
+import { activeStepName, detectPage, errorMessages, isSubmitButton, jobKeyFor, nextButton, postingClosed, reqIdFromUrl, scrapeJob, tenantHost } from "./detect.js";
 import { ALREADY_APPLIED_RX, APPLY_TEXT_RX } from "./i18n.js";
 import { handleCreateAccount, handleSignIn } from "./auth.js";
 import { addFlag, type Ctx } from "./context.js";
 import {
   fixFieldFromError,
   genericFill,
+  newFieldsShown,
   highlightSubmit,
   myExperience,
   myInformation,
@@ -184,6 +185,13 @@ function pageFilled(ctx: Ctx): StepResult {
 async function fillAndNext(ctx: Ctx, handler?: (c: Ctx) => Promise<void>): Promise<StepResult> {
   if (handler) await handler(ctx);
   await genericFill(ctx);
+  // [oh] An answer can reveal more questions ("If yes, please explain"): fill those before Next
+  // instead of finding them in Workday's error list afterwards.
+  for (let pass = 0; pass < 2; pass++) {
+    await waitStable(300, 3000);
+    if (!newFieldsShown()) break;
+    await genericFill(ctx);
+  }
   await ctx.save();
   const flags = requiredFlagsHere(ctx);
   if (hooks.advance && !hooks.advance() && !flags.length) return pageFilled(ctx); // [oh]
@@ -212,7 +220,18 @@ async function waitForExternalDocs(ctx: Ctx) {
 /** [oh] Pages assist mode fills; on the rest (posting, sign-in, Review…) it does nothing. */
 const ASSIST_PAGES: PageKind[] = ["resumeUpload", "myInformation", "myExperience", "questions", "voluntaryDisclosures", "selfIdentify"];
 
+/** [oh] The application's own pages: with hooks.handOff, the host's filler takes these. */
+export const HANDOFF_PAGES: PageKind[] = [...ASSIST_PAGES, "review"];
+
 async function handlePage(ctx: Ctx, page: PageKind): Promise<StepResult> {
+  // [oh] Past Apply and the sign-in: OptimHire's own Workday autofill fills the application.
+  if (hooks.handOff && HANDOFF_PAGES.includes(page) && (await hooks.handOff(ctx.run))) {
+    ctx.run.status = "idle";
+    ctx.run.pauseReason = undefined;
+    ctx.log("Signed in — OptimHire's own autofill fills the application from here");
+    await ctx.save();
+    return "stop";
+  }
   if (hooks.advance && !hooks.advance() && !ASSIST_PAGES.includes(page)) return "stop"; // [oh]
   // [oh] Workday refuses a second application to the same job: stop at once instead of retrying.
   if (["jobPosting", "applyMethod", "candidateHome", "unknown"].includes(page) && ALREADY_APPLIED_RX.test(text(document.body).slice(0, 6000))) {
@@ -222,6 +241,8 @@ async function handlePage(ctx: Ctx, page: PageKind): Promise<StepResult> {
     case "jobPosting": {
       if (ctx.job) chrome.runtime.sendMessage({ type: "wd:jobCaptured", job: ctx.job }).catch(() => {});
       await waitForExternalDocs(ctx);
+      // [oh] A closed job is told by Workday's own JSON, not only by a missing Apply button.
+      if ((await postingClosed()) === true) throw new NeedsHuman("This job is closed — Workday says it is no longer posted.");
       const apply = byAid("applyButton") ?? qa("a, button").find((b) => isVisible(b) && APPLY_TEXT_RX.test(text(b))) ?? null;
       if (!apply) throw new NeedsHuman("No Apply button on this posting (it may be closed).");
       ctx.log(`Applying: ${ctx.job?.title ?? "job"}`);
@@ -295,6 +316,24 @@ async function handlePage(ctx: Ctx, page: PageKind): Promise<StepResult> {
       return "stop";
     case "candidateHome":
       throw new NeedsHuman("You're on your candidate home page. Open the job (or the draft under My Applications), then click Resume.");
+    case "somethingWrong": {
+      // Workday's "Something went wrong — please refresh": reload, then reopen the posting; a third time, give up.
+      const k = `ua-wd-refresh|${location.pathname}`;
+      const n = Number(sessionStorage.getItem(k) || 0);
+      if (n >= 2) throw new Error('Workday kept saying "Something went wrong" — skipping this job');
+      sessionStorage.setItem(k, String(n + 1));
+      await ctx.save();
+      const posting = location.href.replace(/\/apply(\/.*)?(\?.*)?$/, "");
+      if (n === 1 && posting !== location.href) {
+        ctx.log('Workday still says "Something went wrong" — reopening the job posting', "warn");
+        location.href = posting;
+      } else {
+        ctx.log('Workday said "Something went wrong" — refreshing the page', "warn");
+        location.reload();
+      }
+      await sleep(10000);
+      return "stop";
+    }
     default:
       ctx.run.attempts++;
       if (ctx.run.attempts > 5) throw new NeedsHuman("Unrecognised page. Move to the next step yourself, then click Resume.");
@@ -355,7 +394,24 @@ async function submitApplication(ctx: Ctx, btn: HTMLElement): Promise<StepResult
   ctx.log("Submitting the application");
   await humanClick(btn);
   await sleep(500);
-  const outcome = await waitFor(() => (detectPage() === "submitted" ? "done" : errorMessages().length ? "error" : null), 30000, 250).catch(
+  // Same failure as "Add Another": Workday can swallow the synthetic click. If the
+  // page hasn't moved and shows no errors, re-find Submit and click it natively.
+  // [oh] But Review can stay on screen, Submit button and all, for some seconds after a send
+  // that went through (AIHawk's Workday notes: read as a refusal just before the address moved
+  // on). So the second click waits 10 s, and only for a Submit button that is not busy.
+  const moved = () => detectPage() !== "review" || errorMessages().length > 0;
+  if (!(await waitFor(moved, 10000, 250).then(() => true, () => false))) {
+    const again = nextButton();
+    const busy = !!again && (again.hasAttribute("disabled") || again.getAttribute("aria-disabled") === "true" ||
+                             qa('[data-automation-id*="loading" i], [data-automation-id*="spinner" i], [role="progressbar"]').some(isVisible));
+    if (again && isSubmitButton(again) && !busy) {
+      ctx.log("Submit click didn't register — retrying with a native click", "warn");
+      again.click();
+      await sleep(500);
+    }
+  }
+  // [oh] Only errors shown on the page mean it was not received; a slow Review is given a minute.
+  const outcome = await waitFor(() => (detectPage() === "submitted" ? "done" : errorMessages().length ? "error" : null), 60000, 250).catch(
     () => "timeout" as const
   );
   // Gone from Review with no error shown: Workday took it, whatever page it shows next.
