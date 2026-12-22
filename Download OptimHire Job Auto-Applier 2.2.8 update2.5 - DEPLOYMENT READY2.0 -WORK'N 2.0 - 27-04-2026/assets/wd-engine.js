@@ -4310,6 +4310,10 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
   function otherAutomationOnPage() {
     try {
       if (document.getElementById("ua-ctrl")) return true;
+      const la = Number(document.documentElement.getAttribute("data-lazyapply-run")) || 0;
+      if (la > 0 && Date.now() - la < 12e4) return true;
+      const lp = document.getElementById("autoFillTemplate");
+      if (lp && lp.getClientRects().length) return true;
       const roots = [...Array.from(document.documentElement.children), ...document.body ? Array.from(document.body.children) : []];
       for (const el of roots) {
         if (el === document.body || el === document.head || /^(oh-|wd-)|optimhire/i.test(el.id || "")) continue;

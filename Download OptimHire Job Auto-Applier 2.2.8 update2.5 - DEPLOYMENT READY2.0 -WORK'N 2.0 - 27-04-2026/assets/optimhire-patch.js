@@ -590,6 +590,7 @@
   /** Real pointer-events click sequence (unchanged proven behaviour). */
   function realClick(el) {
     if (!el || _masterOff || neverClick(el)) return;
+    if (navButton(el) && ownedByAnotherTool()) return;
     el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     el.dispatchEvent(new MouseEvent('mouseup',   { bubbles: true }));
@@ -1064,6 +1065,44 @@
       return otherAutomationOnPageIn(document);
     } catch (_) { return false; }
   }
+  /* Pages another tool OWNS, even while our own run is on (22 Dec 2026):
+     - a LazyApply run: its "Automation In Progress" panel (#autoFillTemplate) or
+       html[data-lazyapply-run] (a time while it runs, "0" once it stops);
+     - LinkedIn Easy Apply while Job Genie drives it: html[data-jg-linkedin="on"].
+     In Max's 21 Dec LazyApply run OptimHire pressed Submit on half-filled Ashby,
+     Greenhouse and Lever forms that LazyApply was still filling (37 of the 49
+     early presses LazyApply held were on pages with OptimHire's panel). Here we
+     neither fill nor press Next / Submit; the filling side is also held by
+     assets/autofill-coordinator.js, the file Job Genie and Jobright share. */
+  let _ownedLoggedFor = '';
+  function ownedByAnotherTool() {
+    let doc = document;
+    try { if (window.top !== window.self && window.top.document) doc = window.top.document; } catch (_) {}
+    let who = '';
+    try {
+      const h = doc.documentElement;
+      const la = Number(h && h.getAttribute('data-lazyapply-run')) || 0;
+      if (la > 0 && Date.now() - la < 120000) who = 'LazyApply';
+      if (!who) {
+        const p = doc.getElementById('autoFillTemplate');
+        if (p && p.getClientRects().length) who = 'LazyApply';
+      }
+      if (!who && /(^|\.)linkedin\.com$/i.test(location.hostname) && h && h.getAttribute('data-jg-linkedin') === 'on') who = 'Job Genie';
+    } catch (_) {}
+    if (who && _ownedLoggedFor !== location.href) { _ownedLoggedFor = location.href; LOG(`${who} is applying on this page — OptimHire leaves it alone (no filling, no Submit)`); }
+    return !!who;
+  }
+  const NAV_BTN_RE = /^\s*(next|continue|submit|apply|review|save (and|&) continue|send|proceed|finish|complete)\b/i;
+  function navButton(el) {
+    try {
+      if (el instanceof HTMLInputElement) return /^(submit|button|image)$/i.test(el.type) && NAV_BTN_RE.test(el.value || '');
+      const b = el.closest ? el.closest('button,a,[role="button"],input[type="submit"]') : null;
+      if (!b) return false;
+      return NAV_BTN_RE.test(String(b.innerText || b.value || b.getAttribute('aria-label') || '').slice(0, 80));
+    } catch (_) { return false; }
+  }
+  window.__ohOwnedByAnotherTool = ownedByAnotherTool;
+
   function otherAutomationOnPageIn(doc) {
     if (doc.getElementById('ua-ctrl')) return true;
     const roots = [...doc.documentElement.children, ...(doc.body ? doc.body.children : [])];
@@ -7708,6 +7747,7 @@
     const _refillsFor = new Map();
     async function tickGenericSubmit() {
       if (autoSubmitBlockedHere()) return;   // user asked for fill-only here
+      if (ownedByAnotherTool()) return;      // LazyApply / Job Genie is applying here
       if (!await automationActive()) return;
       if (!fillStable() || submitSuppressed()) return;
 
@@ -10216,6 +10256,7 @@
        it used to fill pages you opened yourself, open the side panel and show its banner. */
     if (_masterOff || (await ST.get(['ohAutomationDisabled'])).ohAutomationDisabled === true) return;
     if (wdEngineOwns()) return;
+    if (ownedByAnotherTool()) return;
     if (_autoTriggerRunning) return;
     if (_autoTriggered)      return;
     /* On a RECOGNISED ATS we always proceed. On an UNRECOGNISED ATS
@@ -11274,6 +11315,22 @@
       qaWatchForSuccess(20_000);
     }).catch(() => {});
   })();
+
+  /* html[data-oh-run] = the time, refreshed every 3 s while an OptimHire run is
+     applying in this tab; removed when it stops. Jobright (foreignRunActive) and
+     the shared autofill-coordinator read it and leave the page to OptimHire. */
+  if (window.top === window.self && !/(^|\.)optimhire\.com$/i.test(location.hostname)) {
+    const markRun = async () => {
+      let on = false;
+      try { on = !_masterOff && !ownedByAnotherTool() && await isAutomationActive() && await isActiveJobTab(); } catch (_) {}
+      try {
+        const h = document.documentElement; if (!h) return;
+        if (on) h.setAttribute('data-oh-run', String(Date.now()));
+        else if (h.hasAttribute('data-oh-run')) h.removeAttribute('data-oh-run');
+      } catch (_) {}
+    };
+    setInterval(markRun, 3000); setTimeout(markRun, 800);
+  }
 
   LOG(`v5.0 loaded | ${CURRENT_ATS || HOST}`);
 })();
