@@ -84,8 +84,13 @@ type Rule = [RegExp, (label: string, ctx: AnswerCtx, options: string[], kind: Co
 const EEO_RX = new RegExp([Q.gender, Q.hispanic, Q.ethnicity, Q.veteran, Q.disability].map((r) => r.source).join("|"), "iu");
 
 /** [oh] Contact details: the profile knows these best, so the host isn't asked. */
+const CONTACT_RULES = [Q.firstName, Q.lastName, Q.fullName, Q.email, Q.phone, Q.address1, Q.city, Q.postal, Q.country, Q.region, Q.linkedin, Q.github, Q.website];
+/** [oh] "Do you have experience with GitHub Actions?" is not a box for your GitHub link. */
+const YES_NO_RX = /^\W*(do|does|did|are|is|was|were|will|would|have|has|had|can|could|should)\b(?!.*\b(provide|share|enter|url|link|what|which|profile)\b)/iu;
+/** [oh] Someone else's details (referee, emergency contact, manager): never yours. */
+const OTHER_PERSON_RX = /(?=.*\b(emergency|next of kin|referees?|references?|referrer|referred|supervisors?|managers?|spouse|guardian)\b)(?=.*\b(name|e-?mail|phone|telephone|mobile|number|contact|address|relationship)\b)(?!.*\bhear\b)/iu;
 const CONTACT_RX = new RegExp(
-  [Q.firstName, Q.lastName, Q.fullName, Q.email, Q.phone, Q.address1, Q.city, Q.postal, Q.country, Q.region, Q.linkedin, Q.github, Q.website]
+  CONTACT_RULES
     .map((r) => r.source)
     .join("|"),
   "iu"
@@ -186,8 +191,12 @@ export async function resolveAnswer(
     return { answer: saved.answer, source: "bank" };
   }
 
+  const asks = YES_NO_RX.test(label);
+  if (!asks && OTHER_PERSON_RX.test(label)) return null;
+  const contact = !asks && CONTACT_RX.test(label);
+
   // [oh] Knockout questions: the user's true answer, before anything that could guess.
-  if (hooks.knockout && !CONTACT_RX.test(label)) {
+  if (hooks.knockout && !contact) {
     let k: string | null = null;
     try { k = hooks.knockout(label, options); } catch { k = null; }
     const pick = k ? (options.length ? (options.includes(k) ? k : optionFor(k, options)) : k) : null;
@@ -196,7 +205,7 @@ export async function resolveAnswer(
 
   // [oh] Unattended runs: the host's answer (the user's own saved answers / answer service) comes
   // before the profile's defaults, which only know what the profile was told.
-  if (hooks.answer && !CONTACT_RX.test(label)) {
+  if (hooks.answer && !contact) {
     const a = await hooks.answer(label, kind, options).catch(() => null);
     const pick = a ? optionFor(a, options) : null;
     if (pick) return { answer: pick, source: "host" };
@@ -205,7 +214,7 @@ export async function resolveAnswer(
   if (SENSITIVE_RX.test(label)) return null;
 
   for (const [rx, fn] of RULES) {
-    if (!rx.test(label)) continue;
+    if (!rx.test(label) || (asks && CONTACT_RULES.includes(rx))) continue;
     const a = fn(label, ctx, options, kind);
     if (a == null || a === "") break;
     const wanted = EEO_RX.test(label) ? eeoWanted(a) : a;

@@ -995,6 +995,11 @@ const FOREIGN_RUN_RE = /automation in progress|auto-?applying|auto-?filling|auto
 function otherAutomationOnPage(): boolean {
   try {
     if (document.getElementById("ua-ctrl")) return true;
+    // LazyApply applying on this page (its run mark, or its panel): wait for it.
+    const la = Number(document.documentElement.getAttribute("data-lazyapply-run")) || 0;
+    if (la > 0 && Date.now() - la < 120_000) return true;
+    const lp = document.getElementById("autoFillTemplate");
+    if (lp && lp.getClientRects().length) return true;
     const roots = [...Array.from(document.documentElement.children), ...(document.body ? Array.from(document.body.children) : [])];
     for (const el of roots) {
       if (el === document.body || el === document.head || /^(oh-|wd-)|optimhire/i.test(el.id || "")) continue;

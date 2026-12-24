@@ -2012,8 +2012,11 @@
     return p.answers.authorizedCountries.some((a) => similarity(a, c) >= 0.85);
   }
   var EEO_RX = new RegExp([Q.gender, Q.hispanic, Q.ethnicity, Q.veteran, Q.disability].map((r) => r.source).join("|"), "iu");
+  var CONTACT_RULES = [Q.firstName, Q.lastName, Q.fullName, Q.email, Q.phone, Q.address1, Q.city, Q.postal, Q.country, Q.region, Q.linkedin, Q.github, Q.website];
+  var YES_NO_RX = /^\W*(do|does|did|are|is|was|were|will|would|have|has|had|can|could|should)\b(?!.*\b(provide|share|enter|url|link|what|which|profile)\b)/iu;
+  var OTHER_PERSON_RX = /(?=.*\b(emergency|next of kin|referees?|references?|referrer|referred|supervisors?|managers?|spouse|guardian)\b)(?=.*\b(name|e-?mail|phone|telephone|mobile|number|contact|address|relationship)\b)(?!.*\bhear\b)/iu;
   var CONTACT_RX = new RegExp(
-    [Q.firstName, Q.lastName, Q.fullName, Q.email, Q.phone, Q.address1, Q.city, Q.postal, Q.country, Q.region, Q.linkedin, Q.github, Q.website].map((r) => r.source).join("|"),
+    CONTACT_RULES.map((r) => r.source).join("|"),
     "iu"
   );
   function optionFor(answer, options) {
@@ -2091,7 +2094,10 @@
     if (saved && (!options.length || options.some((o) => similarity(o, saved.answer) >= 0.85))) {
       return { answer: saved.answer, source: "bank" };
     }
-    if (hooks.knockout && !CONTACT_RX.test(label)) {
+    const asks = YES_NO_RX.test(label);
+    if (!asks && OTHER_PERSON_RX.test(label)) return null;
+    const contact = !asks && CONTACT_RX.test(label);
+    if (hooks.knockout && !contact) {
       let k = null;
       try {
         k = hooks.knockout(label, options);
@@ -2101,14 +2107,14 @@
       const pick2 = k ? options.length ? options.includes(k) ? k : optionFor(k, options) : k : null;
       if (pick2) return { answer: pick2, source: "host" };
     }
-    if (hooks.answer && !CONTACT_RX.test(label)) {
+    if (hooks.answer && !contact) {
       const a = await hooks.answer(label, kind, options).catch(() => null);
       const pick2 = a ? optionFor(a, options) : null;
       if (pick2) return { answer: pick2, source: "host" };
     }
     if (SENSITIVE_RX2.test(label)) return null;
     for (const [rx2, fn] of RULES) {
-      if (!rx2.test(label)) continue;
+      if (!rx2.test(label) || asks && CONTACT_RULES.includes(rx2)) continue;
       const a = fn(label, ctx, options, kind);
       if (a == null || a === "") break;
       const wanted = EEO_RX.test(label) ? eeoWanted(a) : a;
