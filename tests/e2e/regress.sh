@@ -18,7 +18,7 @@ ALL=$(cd "$HERE" && ls run_*.js | sed 's/^run_//; s/\.js$//' | tr '\n' ' ')
 # One suite. Each has its own port (its copy's "443" is replaced), so JOBS of them (default 4) run at once.
 one() {
   local s=$1 port=$2 p f r
-  sed -i "s/listen(443,/listen($port,/; /MAP /s/127\.0\.0\.1/127.0.0.1:$port/g" "$WORK/run_$s.js"
+  [ "$s" = ats ] || sed -i "s/listen(443,/listen($port,/; /MAP /s/127\.0\.0\.1/127.0.0.1:$port/g" "$WORK/run_$s.js"
   rm -rf "$WORK/ext_$s" "$WORK/profile_$s"
   cp -r "$EXT_SRC" "$WORK/ext_$s"; rm -rf "$WORK/ext_$s/_metadata"
   node "$WORK/run_$s.js" "$WORK/ext_$s" > "$WORK/out_$s.txt" 2>&1
