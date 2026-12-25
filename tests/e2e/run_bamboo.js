@@ -38,10 +38,10 @@ const site=https.createServer({key:fs.readFileSync(path.join(__dirname,'oh_key.p
     const f=new File([text],'cover-letter.txt',{type:'text/plain'}); const dt=new DataTransfer(); dt.items.add(f);
     const inp=document.getElementById('cl'); inp.files=dt.files; inp.dispatchEvent(new Event('change',{bubbles:true})); }}); },tabId);
   let f=null; for(let i=0;i<20;i++){ await sleep(500); f=await P.evaluate(async()=>{const x=document.getElementById('cl').files[0]; if(!x) return null;
-     const t=await x.text(); return {name:x.name,type:x.type,pdf:t.startsWith('%PDF'),hasText:t.includes('Dear Hiring Manager'),hasName:t.includes('Maxmilliam Okafor'),contact:t.includes('max@example.com')};}); if(f&&f.pdf) break; }
+     const t=await x.text(); return {name:x.name,type:x.type,pdf:t.startsWith('%PDF'),hasText:t.includes('Dear Hiring Manager'),hasName:t.includes('Maxmilliam Okafor'),contact:t.split('max@example.com').length-1};}); if(f&&f.pdf) break; }
   console.log('      '+JSON.stringify(f));
   check(f&&f.pdf&&f.type==='application/pdf'&&/^Maxmilliam-Okafor-.*Cover-Letter\.pdf$/.test(f.name),`cover-letter.txt goes in as a PDF named for you (${f&&f.name})`);
   check(f&&f.hasText&&f.hasName,'…with the letter as written');
-  check(f&&!f.contact,'…signed with your name already, so no second name header on top');
+  check(f&&f.contact===1,'…under one header with your contact details, once');
   console.log(bad?`\n${bad} FAILED`:'\nALL PASS'); await ctx.close(); site.close(); process.exit(bad?1:0);
 })().catch(e=>{console.error(e); process.exit(2);});

@@ -5085,45 +5085,96 @@
     return true;
   }
 
-  /* ── T28: Cover letter generator — personalised per job/company ─────
-   * Pull job title + company from the page (common ATS selectors), then
-   * personalise DEFAULTS.cover by injecting ${title} and ${company}.
+  /* ── T28: The job on this page, and a cover letter that names it ──────
+   * The ad's own JobPosting data first (JSON-LD, or marked up in the page as
+   * SmartRecruiters does), then the page's heading against its title. Never
+   * the title cut at its first dash: "Octopus Energy Group - Engineer" (Lever)
+   * gave the job as the employer, "Senior Engineer - Python | Experian" gave
+   * "Dear Python Hiring Team". No sure employer: none is named.
    * ────────────────────────────────────────────────────────────────── */
-  function extractJobContext() {
-    const h1 = document.querySelector('h1')?.innerText?.trim() || '';
-    let title = '';
-    let company = '';
-    const ogTitle = document.querySelector('meta[property="og:title"]')?.content || '';
-    const docTitle = document.title || '';
-    // Common patterns: "Job Title at Company" / "Job Title | Company" / "Job Title - Company"
-    const combo = (ogTitle || docTitle).trim();
-    const m = combo.match(/^(.+?)\s+(?:at|[-|•–])\s+(.+?)(?:\s*[-|•]\s*.+)?$/i);
-    if (m) { title = m[1].trim(); company = m[2].trim(); }
-    if (!title) title = h1 || combo;
-    // Look for company via meta or structured data
-    if (!company) {
-      company = document.querySelector('meta[property="og:site_name"]')?.content
-             || document.querySelector('[itemprop="hiringOrganization"]')?.innerText?.trim()
-             || document.querySelector('[class*="company" i]')?.innerText?.trim()
-             || '';
+  const JOB_SITE_NAME_RE = /^(?:smartrecruiters|greenhouse|lever|ashby(?:hq)?|workable|workday|recruitee|pinpoint|avature|teamtailor|bamboohr|breezy(?: hr)?|personio|icims|jobvite|linkedin|indeed|glassdoor|dice|reed(?:\.co\.uk)?|careers?|jobs?|job (?:application|details?|openings?)|home|apply(?: now)?)$/i;
+  const NOT_A_JOB_HEADING_RE = /^(?:open (?:roles|positions)|current openings|jobs?|careers?|apply(?: now| for this job| for this position)?|application(?: form)?|submit your application|job (?:description|details)|welcome|sign in|log ?in|(?:join|about) us|my information)\b[^a-z]*$/i;
+  function htmlText(html) {
+    const d = new DOMParser().parseFromString(String(html || '').replace(/<(?:br|\/p|\/li|\/h\d|\/div)\b[^>]*>/gi, '$&\n'), 'text/html');
+    return (d.body && d.body.textContent || '').replace(/[ \t\u00a0]+/g, ' ').replace(/ *\n\s*/g, '\n').trim();
+  }
+  function jobAdData(doc = document) {
+    const found = [];
+    const walk = (o, depth) => {
+      if (!o || typeof o !== 'object' || depth > 4) return;
+      if (Array.isArray(o)) { o.forEach(x => walk(x, depth + 1)); return; }
+      if ([].concat(o['@type'] || []).includes('JobPosting')) { found.push(o); return; }
+      if (o['@graph']) walk(o['@graph'], depth + 1);
+    };
+    for (const el of doc.querySelectorAll('script[type="application/ld+json"]')) { try { walk(JSON.parse(el.textContent), 0); } catch (_) {} }
+    if (found.length === 1) {
+      const o = found[0], org = o.hiringOrganization;
+      const plain = v => htmlText(v).replace(/\s+/g, ' ').trim();
+      return { title: plain(o.title), company: plain(typeof org === 'string' ? org : org && org.name), description: htmlText(htmlText(o.description)) };
     }
-    // Sanity — strip overly long strings
-    if (title.length > 120) title = title.slice(0, 120);
-    if (company.length > 80) company = company.slice(0, 80);
-    return { title, company };
+    const md = doc.querySelectorAll('[itemtype*="schema.org/JobPosting" i]');
+    if (found.length || md.length !== 1) return null;                 // none, or a list of jobs
+    const val = el => el ? String(el.getAttribute('content') || el.textContent || '').replace(/\s+/g, ' ').trim() : '';
+    const org = md[0].querySelector('[itemprop="hiringOrganization"]');
+    return {
+      title: val(md[0].querySelector('[itemprop="title"]')),
+      company: val(org && (org.querySelector('[itemprop="name"]') || org)),
+      description: ['description', 'responsibilities', 'qualifications', 'incentives']
+        .map(k => { const e = md[0].querySelector('[itemprop="' + k + '"]'); return e ? htmlText(e.innerHTML) : ''; }).filter(Boolean).join('\n\n'),
+    };
+  }
+  /* "Experian Senior Software Engineer" → "Experian"; "bunq Careers" → "bunq"; a job site's own name → "". */
+  function cleanEmployer(v, title) {
+    let c = String(v || '').replace(/\s+/g, ' ').trim().replace(/^[\s|:\u2013\u2014-]+|[\s|,:\u2013\u2014-]+$/g, '');
+    c = c.replace(/\s+(?:careers?(?: (?:site|page))?|jobs|job board|recruitment)$/i, '').trim();
+    const w = c.split(' '), t = String(title || '').toLowerCase().split(/\s+/);
+    for (let n = Math.min(w.length - 1, t.length); n >= 2; n--) {
+      if (w.slice(-n).join(' ').toLowerCase() === t.slice(0, n).join(' ')) { c = w.slice(0, -n).join(' ').replace(/[\s,|:\u2013\u2014-]+$/, ''); break; }
+    }
+    if (!c || c.length > 60 || JOB_SITE_NAME_RE.test(c) || c.toLowerCase() === String(title || '').toLowerCase()) return '';
+    return c;
+  }
+  function extractJobContext() {
+    const text = el => String(el ? (el.innerText || el.textContent || '') : '').replace(/\s+/g, ' ').trim();
+    const ad = jobAdData() || {};
+    let head = text(document.querySelector('.posting-headline h2, .posting-header h2')) || text(document.querySelector('h1'));
+    if (NOT_A_JOB_HEADING_RE.test(head) || head.length > 160) head = '';
+    let title = ad.title || head;
+    let company = cleanEmployer(ad.company, title);
+    const site = cleanEmployer((document.querySelector('meta[property="og:site_name"]') || {}).content, title);
+    const tab = String(document.title || (document.querySelector('meta[property="og:title"]') || {}).content || '').replace(/\s+/g, ' ').trim()
+      .replace(/^(?:job application for|application for|apply (?:for|to))\s+/i, '');
+    const at = title ? tab.toLowerCase().indexOf(title.toLowerCase()) : -1;
+    if (!company && at >= 0) {
+      const before = tab.slice(0, at), after = tab.slice(at + title.length);
+      const named = /^\s*(?:at|@)\s+([^|\u2022]+)/i.exec(after);           // "Engineer @ ElevenLabs", "Engineer at bunq | bunq Careers"
+      const last = /[|\u2022]\s*([^|\u2022]+)$/.exec(after);               // "Engineer - Python | Experian"
+      company = (named && cleanEmployer(named[1], title)) || cleanEmployer(before, title) || site || (last && cleanEmployer(last[1], title)) || '';
+    }
+    if (!company && at < 0 && !title) {
+      const m = /^(.+?)\s+(?:at|@)\s+([^|\u2022]+)/i.exec(tab) || /^([^|\u2022]+?)\s*[|\u2022]\s*(?:.*[|\u2022]\s*)?([^|\u2022]+)$/.exec(tab);
+      if (m) { title = m[1].trim(); company = cleanEmployer(m[2], title); }
+      else title = tab;
+    }
+    if (!company) company = site || cleanEmployer(text(document.querySelector('[itemprop="hiringOrganization"]')), title);
+    return { title: title.slice(0, 120), company: company.slice(0, 80) };
   }
 
+  /* Your own letter goes in as you wrote it: a whole letter untouched, the
+     middle of one with a greeting and your name around it. Without one, a few
+     plain sentences naming the job: nothing about you that isn't so. */
   function generateCoverLetter(p = {}) {
     const { title, company } = extractJobContext();
-    const base = p.cover_letter || DEFAULTS.cover;
-    // Lightweight personalisation — only prepend if we have useful context
-    if (title && company) {
-      return `Dear ${company} Hiring Team,\n\nI am excited to apply for the ${title} role at ${company}. ${base}\n\nBest regards,\n${(p.first_name||'') + ' ' + (p.last_name||'')}`.trim();
-    }
-    if (title) {
-      return `I am excited to apply for the ${title} role. ${base}`;
-    }
-    return base;
+    const own = String(p.cover_letter || '').trim().replace(/^https?:\/\/\S+$/i, '');   // a link is no letter
+    if (/^\s*(?:dear|hello|hi|to whom)\b/im.test(own.slice(0, 400))) return own;
+    const job = title.split(/\s*\|\s*/)[0].replace(/\s*\((?:[mfwdxhvt]\s*[\/|]\s*)+[mfwdxhvt](?:\s*[\/|]\s*\w+)?\)/gi, '').trim();
+    const role = job ? 'the ' + job + (/\b(?:role|position|job)$/i.test(job) ? '' : ' role') : 'this role';
+    const saysSo = /\b(?:apply|applying|application)\b/i.test(own.slice(0, 200));
+    const body = own || 'My background and skills match what the role asks for, and I would welcome a conversation about how I can help.';
+    const open = saysSo ? '' : 'I am applying for ' + role + (company ? ' at ' + company : '') + '. ';
+    const name = [p.first_name, p.last_name].filter(Boolean).join(' ');
+    const signed = /\b(?:regards|sincerely|faithfully|best wishes|thank you),?\s*(?:\n[^\n]*){0,2}$/i.test(own);
+    return ('Dear ' + (company ? company + ' Hiring Team' : 'Hiring Team') + ',\n\n' + open + body + (signed ? '' : '\n\nKind regards,\n' + name)).trim();
   }
 
   /* ── T29: Resume upload automation ───────────────────────────────────
@@ -5185,7 +5236,7 @@
         try {
           const text = await f.text();
           const lib = await cvLib();
-          const role = String(($('h1') || {}).textContent || document.title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+          const role = extractJobContext().title.slice(0, 80);
           const doc = lib && lib.coverLetter && lib.coverLetter({ text, person: await getProfile(), title: role });
           if (doc) {
             const bin = atob(doc.base64), bytes = new Uint8Array(bin.length);
@@ -5314,7 +5365,26 @@
       catch (_) { res(''); }
     });
   }
+  /* Lever's ad is its introduction, then a section per list ("What you'll do", "What you'll need"). */
+  function leverAdText(doc) {
+    if (!doc.querySelector('[data-qa="job-description"]')) return '';
+    return Array.from(doc.querySelectorAll('[data-qa="job-description"],[data-qa="closing-description"],.section'))
+      .filter(e => (e.matches('[data-qa="job-description"],[data-qa="closing-description"]') || e.querySelector('[data-qa="posting-requirements"],.posting-requirements')) && !e.querySelector('[data-qa="job-description"]'))
+      .map(e => htmlText(e.innerHTML)).filter(Boolean).join('\n\n');
+  }
+  /* The whole ad for the CV: this page's, or on Lever's form page (no ad on it) the ad one step back. */
+  async function jobAdText() {
+    const here = pageJobText();
+    if (!/(^|\.)lever\.co$/i.test(HOST) || !/\/apply\/?$/.test(location.pathname) || leverAdText(document)) return here;
+    try {
+      const r = await fetch(location.origin + location.pathname.replace(/\/apply\/?$/, ''), { credentials: 'omit', signal: AbortSignal.timeout(8000) });
+      if (r.ok) return leverAdText(new DOMParser().parseFromString(await r.text(), 'text/html')).slice(0, 20000);
+    } catch (_) {}
+    return '';                              // the form is no ad: your own CV
+  }
   function pageJobText() {
+    const own = [leverAdText(document), (jobAdData() || {}).description || ''].sort((x, y) => y.length - x.length)[0];
+    if (own.length > 400) return own.slice(0, 20000);
     const pick = $$('[class*="job-description" i],[class*="jobDescription" i],[class*="job__description" i],[data-qa*="job-description" i],' +
                     '.posting-page .section-wrapper,[class*="posting-description" i],#content .content,[class*="description" i]')
       .filter(el => !el.closest('form') && (el.innerText || '').length > 400)
@@ -5352,7 +5422,7 @@
       const here = await tabUrl();
       const job = (d.ohJobQueue || []).find(j => j && j.status === 'running' && j.url && here && _urlsMatchLoose(here, j.url));
       if (!job) return null;
-      const description = pageJobText();
+      const description = await jobAdText();
       if (description.length < 200) { LOG('Tailored CV: no job description on this page — uploading your own CV'); return null; }
       const lib = await cvLib();
       if (!lib) return null;
@@ -5366,7 +5436,7 @@
         cv = r && r.profile;
         if (cv && Array.isArray(cv.work) && cv.work.length) await ST.set({ ohCvProfile: { url, at: Date.now(), roles: cv.work.length, profile: cv } });
       }
-      const title = String(job.title || ($('h1') || {}).textContent || document.title || '').trim();
+      const title = String(job.title || extractJobContext().title || '').trim();
       const doc = lib.tailor({ profile: imported || undefined, cv, person: await getProfile(), job: { title, description, url: here } });
       if (!doc) { LOG('Tailored CV: no roles read from your CV — uploading your own CV'); return null; }
       LOG(`Tailored CV for this job (${doc.keywords.slice(0, 6).join(', ')})`);
@@ -5801,7 +5871,7 @@
       return yearly;
     }
     if (/cover.?letter|motivation|additional.*info|tell.?us.?more|anything.?else/.test(l))
-                                                          return p.cover_letter  || DEFAULTS.cover;
+                                                          return generateCoverLetter(p);
     if (/why.*compan|why.*role|why.*interest|what.*excite|why.*apply/.test(l))
                                                           return DEFAULTS.why;
     if (/how.*hear|where (did|have) you.*(find|see|hear|learn)|how.*you.*find|how.*discover|referr.*source|source.*applic/.test(l))
@@ -6883,7 +6953,7 @@
       ['input[id*="linkedin"],input[name*="linkedin"]',                    p.linkedin_profile_url || ''],
       ['input[id*="website"],input[name*="website"],input[id*="portfolio"]', p.website_url || ''],
       ['input[id*="github"],input[name*="github"]',                        p.github_url || ''],
-      ['textarea[id*="cover"],textarea[name*="cover"]',                    p.cover_letter || DEFAULTS.cover],
+      ['textarea[id*="cover"],textarea[name*="cover"]',                    generateCoverLetter(p)],
     ];
 
     for (const [sel, val] of GH_MAP) {
@@ -8414,7 +8484,7 @@
       if (WD_TEXTAREA_AIDS.has(aid)) {
         const ta = $('textarea', el) || (el.tagName === 'TEXTAREA' ? el : null);
         if (ta && !ta.value?.trim()) {
-          const val = p.cover_letter || DEFAULTS.cover;
+          const val = generateCoverLetter(p);
           ta.focus(); nativeSet(ta, val);
         }
         continue;
@@ -8825,7 +8895,7 @@
       ['input[name="phone"],input[type="tel"]',     p.phone],
       ['input[name="city"]',                        p.city],
       ['input[name="web"],input[name="website"]',   p.website_url],
-      ['textarea[name="message"],textarea[name="cover_letter"]', p.cover_letter || DEFAULTS.cover],
+      ['textarea[name="message"],textarea[name="cover_letter"]', generateCoverLetter(p)],
     ];
     for (const [sel, val] of fields) {
       if (!val) continue;
@@ -9034,7 +9104,7 @@
       'country':       p.country,
       'linkedInUrl':   p.linkedin_profile_url,
       'websiteUrl':    p.website_url,
-      'coverLetter':   p.cover_letter || DEFAULTS.cover,
+      'coverLetter':   generateCoverLetter(p),
     };
     for (const [name, val] of Object.entries(BAMBOO_MAP)) {
       if (!val) continue;
@@ -9142,7 +9212,7 @@
       ['input[id*="city"],input[name*="city"]',                                p.city],
       ['input[id*="linkedin"],input[name*="linkedin"]',                        p.linkedin_profile_url],
       ['input[id*="website"],input[name*="website"]',                          p.website_url],
-      ['textarea[id*="cover"],textarea[name*="cover"]',                        p.cover_letter || DEFAULTS.cover],
+      ['textarea[id*="cover"],textarea[name*="cover"]',                        generateCoverLetter(p)],
     ];
     for (const [sel, val] of JOBVITE_MAP) {
       if (!val) continue;
@@ -9219,7 +9289,7 @@
         p.website_url || ''],
       // Cover letter / summary textarea
       ['textarea[name="cover_letter"],textarea[id*="cover"],textarea[placeholder*="cover"]',
-        p.cover_letter || DEFAULTS.cover],
+        generateCoverLetter(p)],
       ['textarea[name="summary"],textarea[id*="summary"],textarea[placeholder*="summary"],textarea[placeholder*="Summary"]',
         p.summary || DEFAULTS.cover],
     ];
@@ -9276,7 +9346,7 @@
     const cl = $$('textarea').find(el => isVisible(el) &&
       /cover|motivation|additional/i.test(getLabel(el)));
     if (cl && !cl.value?.trim()) {
-      nativeSet(cl, p.cover_letter || DEFAULTS.cover);
+      nativeSet(cl, generateCoverLetter(p));
     }
 
     await autoFillPage();
@@ -9298,7 +9368,7 @@
       ['input[id*="city"],input[name*="city"]',                                                            p.city],
       ['input[id*="zip"],input[id*="postal"],input[name*="zip"]',                                         p.postal_code || ''],
       ['input[id*="linkedin"],input[name*="linkedin"]',                                                    p.linkedin_profile_url || ''],
-      ['textarea[id*="cover"],textarea[name*="cover"],textarea[id*="summary"]',                            p.cover_letter || DEFAULTS.cover],
+      ['textarea[id*="cover"],textarea[name*="cover"],textarea[id*="summary"]',                            generateCoverLetter(p)],
     ];
     for (const [sel, val] of ICIMS_MAP) {
       if (!val) continue;
@@ -9341,7 +9411,7 @@
       ['input[id="public-site-address-city"],input[id*="City" i],input[name*="City" i]',                                  p.city],
       ['input[id="public-site-address-zip"],input[id*="Zip" i],input[id*="PostalCode" i],input[name*="Zip" i]',           String(p.postal_code || '').slice(0, 10)],
       ['input[id*="LinkedIn"],input[name*="LinkedIn"]',                                    p.linkedin_profile_url || ''],
-      ['textarea[id*="CoverLetter"],textarea[id*="Summary"]',                               p.cover_letter || DEFAULTS.cover],
+      ['textarea[id*="CoverLetter"],textarea[id*="Summary"]',                               generateCoverLetter(p)],
     ];
     for (const [sel, val] of PAY_MAP) {
       if (!val) continue;
@@ -9368,7 +9438,7 @@
       ['input[id="location"],input[name="location"]',         `${p.city||''}, ${p.country||''}`.replace(/^, |, $/,'')],
       ['input[id="linkedin"],input[name="linkedin"]',         p.linkedin_profile_url || ''],
       ['input[id="website"],input[name="website"]',           p.website_url || ''],
-      ['textarea[id="cover_letter"],textarea[name="cover_letter"]', p.cover_letter || DEFAULTS.cover],
+      ['textarea[id="cover_letter"],textarea[name="cover_letter"]', generateCoverLetter(p)],
     ];
     for (const [sel, val] of JAZZ_MAP) {
       if (!val) continue;
@@ -9393,7 +9463,7 @@
       ['input[name="candidate[phone]"],input[type="tel"]',            p.phone],
       ['input[name="candidate[linkedin_url]"],input[id*="linkedin"]', p.linkedin_profile_url || ''],
       ['input[name="candidate[website]"],input[id*="website"]',       p.website_url || ''],
-      ['textarea[name="candidate[pitch]"],textarea[id*="pitch"],textarea[id*="cover"]', p.cover_letter || DEFAULTS.cover],
+      ['textarea[name="candidate[pitch]"],textarea[id*="pitch"],textarea[id*="cover"]', generateCoverLetter(p)],
     ];
     for (const [sel, val] of TT_MAP) {
       if (!val) continue;
