@@ -813,6 +813,22 @@ loadHandoff();
                        verify: /verif|activat|confirm|bestätig|vérifi|welcome|account/i };
   var LINK_HREF_RE = { reset: /reset|password|passwort|token|recover/i, verify: /verif|activat|confirm|token/i };
   var WD_LINK_RE = /myworkday(jobs|site)?\.com|workdayjobs\.com|\.workday\.com/i;
+  /* Every employer's Workday shares the same domain endings: a link counts only when it names this
+     employer (its subdomain, or its name in the path), and a "verify" link is never a reset link. */
+  function sameEmployer(href, host) {
+    var u; try { u = new URL(href); } catch (_) { return false; }
+    /* The link's own host, not the words in it: the reset step types your password there. */
+    if (u.protocol !== 'https:' || !/(^|\.)(myworkdayjobs|myworkdaysite|myworkday|workday)\.com$/i.test(u.hostname)) return false;
+    var h = String(host || '').toLowerCase(), mine = h.split('.')[0];
+    if (u.hostname.toLowerCase() === h) return true;
+    if (!mine || /^(www|wd\d+|impl)$/.test(mine)) return false;
+    return u.hostname.toLowerCase().split('.')[0] === mine || u.pathname.toLowerCase().split('/').indexOf(mine) >= 0;
+  }
+  function rightKind(kind, l) {
+    var t = l.href + ' ' + l.text;
+    var reset = /reset|forgot|recover/i.test(t), verify = /verif|activat/i.test(t);
+    return kind === 'verify' ? !reset : reset || !verify;
+  }
   function keepAlive() { try { chrome.runtime.getPlatformInfo(function () {}); } catch (_) {} }
   function sleepMs(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   async function gmailEntries(kind, hosts, since) {
@@ -949,7 +965,7 @@ loadHandoff();
         seen[e.link] = 1;
         var links = await inTab(e.link, scrapeLinks, []) || [];
         if (!Array.isArray(links)) continue;
-        var hit = links.find(function (l) { return WD_LINK_RE.test(l.href) && LINK_HREF_RE[kind].test(l.href + ' ' + l.text); });
+        var hit = links.find(function (l) { return WD_LINK_RE.test(l.href) && LINK_HREF_RE[kind].test(l.href + ' ' + l.text) && rightKind(kind, l) && sameEmployer(l.href, msg.host); });
         if (!hit) continue;
         if (kind === 'verify') { await inTab(hit.href, pressVerify, []); return { ok: true }; }
         var done = await inTab(hit.href, fillReset, [String(msg.password || ''), String(msg.email || '')]);

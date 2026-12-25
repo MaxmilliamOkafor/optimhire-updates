@@ -12,6 +12,7 @@ import {
   isRequired,
   isVisible,
   labelOf,
+  norm,
   q,
   qa,
   similarity,
@@ -22,6 +23,7 @@ import {
 } from "./dom.js";
 import {
   checkInGroup,
+  keepOnly,
   kindOf,
   multiselectPick,
   multiselectSelected,
@@ -33,6 +35,7 @@ import {
   setCheckbox,
   setDate,
   setText,
+  skillFits,
   uploadFile,
   uploadedFileNames,
   writeValue,
@@ -279,9 +282,19 @@ export function nationalNumber(raw: string, countryCode = ""): string {
  */
 async function sourceFallback(ctx: Ctx, c: HTMLElement): Promise<boolean> {
   const src = ctx.profile.answers.source;
+  const accept = (w: string, o: string) => similarity(w, o) >= 0.75 && !foreignBoard(o, ctx.profile.personal.address.country);
+  if (kindOf(c) === "dropdown") {
+    const opts = await optionsOf(c);
+    for (const v of [src, "Job Board", "Online Job Board", "Social Media", "Internet", "Website", "Career Site", "Other"].filter(Boolean)) {
+      const hit = opts.filter((o) => accept(v, o)).sort((a, b) => similarity(v, b) - similarity(v, a))[0];
+      if (hit) return selectDropdown(c, hit, 0.95);
+    }
+    return false;
+  }
   const paths: [string[], boolean][] = [
     [["Social Media", src], false],
     [["Social Networking", src], false],
+    [["Social", src], false],
     [["Social Network", src], false],
     [["Job Board", src], false],
     [["Online Job Board", src], false],
@@ -293,11 +306,20 @@ async function sourceFallback(ctx: Ctx, c: HTMLElement): Promise<boolean> {
   ];
   if (kindOf(c) === "multiselect") {
     for (const [path, fallbackFirst] of paths) {
-      if (await multiselectPick(c, path[path.length - 1], { path, min: 0.75, fallbackFirst })) return true;
+      if (await multiselectPick(c, path[path.length - 1], { path, min: 0.75, fallbackFirst, accept })) return true;
     }
   }
-  for (const v of ["Job Board", "Online Job Board", "Social Media", "Internet", "Website"]) if (await selectDropdown(c, v, 0.75)) return true;
+  // One flat list: a choice of its own that is true enough, never another country's job board.
+  for (const v of ["Job Board", "Company Website", "Career Site", "Careers Website", "Website", "Other"]) if (await multiselectPick(c, v, { min: 0.75, noRetry: true, accept })) return true;
   return false;
+}
+
+/** "104 Job Board (Taiwan)": a source for another country is not how you heard. */
+export function foreignBoard(option: string, home: string): boolean {
+  const m = option.match(/\(([^)]+)\)\s*$/);
+  if (!m) return false;
+  const t = m[1].toLowerCase();
+  return !/global|international|worldwide|europe|emea|online|other|linkedin|please|specify|e\.?g/.test(t) && !(home && t.includes(home.toLowerCase()));
 }
 
 /* "Masters" picked "M.P.H. (Master's Public Health)": the closest text, and the wrong degree.
@@ -313,12 +335,34 @@ function degreeLevel(t: string): string {
   if (/\bassociate/.test(s)) return "associate";
   return "";
 }
+/** Your degree as a short code (BA, BS, MA, MS, MBA, PhD), "" when none says it. */
+export function degreeCode(degree: string): string {
+  const x = String(degree || "");
+  if (/\bph\.?\s?d\b|doctor of philosophy/i.test(x)) return "PhD";
+  if (/\bm\.?b\.?a\b|master.{0,8}business administration/i.test(x)) return "MBA";
+  const science = /\b(?:m\.?sc|b\.?sc|m\.s\.|b\.s\.|ms|bs)\b|\b(?:master|bachelor)'?s? of science\b/i.test(x);
+  const arts = /\b(?:m\.?a|b\.?a)\b|\b(?:master|bachelor)'?s? of arts\b/i.test(x);
+  const master = /\bm\.?sc\b|\bm\.?[as]\b|master/i.test(x);
+  const bachelor = /\bb\.?sc\b|\bb\.?[as]\b|bachelor/i.test(x);
+  if (science === arts || master === bachelor) return "";
+  return (master ? "M" : "B") + (science ? "S" : "A");
+}
 export function pickDegreeOption(options: string[], wanted: string): string | null {
   const w = String(wanted || "").trim();
   const lvl = degreeLevel(w);
   const generic =
     /^(master'?s?|masters|bachelor'?s?|bachelors|doctorate|ph\.?\s?d|associate'?s?)(\s+degree)?$/i.test(w) ||
     /^(m\.?\s?sc?|b\.?\s?sc?|m\.?\s?a|b\.?\s?a|m\.?\s?eng|b\.?\s?eng)\.?$/i.test(w);
+  // A list of short codes (BA, BS, MA, MS, MBA…): the exact one, or "" when none says it (an MEng is not an MS).
+  if (["BA", "BS", "MA", "MS"].filter((x) => options.includes(x)).length >= 2) {
+    const code = degreeCode(w);
+    return code && options.includes(code) ? code : "";
+  }
+  // "MSc in Computer Science" is a Master of Science, never "Master of Arts": matched by its short name.
+  if (!generic && !options.some((o) => norm(o) === norm(w))) {
+    const short = degreeCode(w);
+    if (/^[MB][AS]$/.test(short)) return pickDegreeOption(options, short === "MS" ? "MSc" : short === "BS" ? "BSc" : short);
+  }
   if (!lvl || !generic) return null;
   const arts = /^(m|b)\.?\s?a\.?$/i.test(w);
   let best: string | null = null;
@@ -347,7 +391,9 @@ export async function myInformation(ctx: Ctx): Promise<void> {
     const want = ctx.profile.answers.source;
     if (!readValue(c) && want) {
       await pace(ctx);
-      const ok = (await multiselectPick(c, want)) || (await selectDropdown(c, want)) || (await sourceFallback(ctx, c));
+      const ok =
+        (await multiselectPick(c, want, { accept: (w, o) => similarity(w, o) >= 0.6 && !foreignBoard(o, me.address.country) })) ||
+        (await sourceFallback(ctx, c));
       if (ok) ctx.log(`How did you hear → ${readValue(c) || want}`);
       else if (isRequired(c)) ctx.flag(labelOf(c) || "How did you hear about us", `No option like "${want}"`);
     }
@@ -384,6 +430,12 @@ export async function myInformation(ctx: Ctx): Promise<void> {
   }
   await fill(ctx, "address1", me.address.line1);
   await fill(ctx, "address2", me.address.line2);
+  // Lines 2 and 3 stay empty when your address has one line; a copy of line 1 left in one goes.
+  for (const box of qa('[data-automation-id^="formField-"]').filter((c) => isVisible(c) && /address line [23]/i.test(labelOf(c)))) {
+    if (/line 2/i.test(labelOf(box)) && me.address.line2) continue;
+    handled.add(box);
+    if (me.address.line1 && norm(readValue(box)) === norm(me.address.line1)) await setText(box, "");
+  }
   await fill(ctx, "city", me.address.city);
   // [oh] County / state: your profile's region, else (Ireland, UK) the county your city is in.
   // Irish and UK forms ask "County" and the profile rarely has one: the page was refused with
@@ -404,7 +456,19 @@ export async function myInformation(ctx: Ctx): Promise<void> {
     }
   }
   // Workday wants the national number: no country code, no spaces, no leading 0 (874261508 with +353).
-  await fill(ctx, "phoneNumber", nationalNumber(me.phone.number, me.phone.countryCode));
+  // Refused last time ("Enter a valid format")? The other form, with the leading 0, goes in.
+  const national = nationalNumber(me.phone.number, me.phone.countryCode);
+  const pn = field("phoneNumber");
+  const refused = !!pn && qa(sel("errorMessage"), containerOf(pn)).some(isVisible);
+  if (pn && refused && national && !/^(\+?1|)$/.test(me.phone.countryCode)) {
+    handled.add(containerOf(pn));
+    const other = readValue(containerOf(pn)) === national ? "0" + national : national;
+    ctx.log("Workday refused the phone number — entering it the other way");
+    await setText(pn, other);
+  } else await fill(ctx, "phoneNumber", national);
+  // An extension is for a desk phone: left empty.
+  const ext = field("phoneExt");
+  if (ext) handled.add(containerOf(ext));
   const email = field("email");
   if (email && !readValue(containerOf(email))) await fill(ctx, "email", me.email);
 }
@@ -466,7 +530,16 @@ async function fillEducation(ctx: Ctx, block: HTMLElement, e: EducationEntry) {
     const c = containerOf(school);
     handled.add(c);
     await pace(ctx);
-    let ok = await writeValue(c, e.school);
+    // The school as the employer's list may name it ("Imperial College London" / "Imperial College"),
+    // and only your school: the search's Enter once added another one.
+    const forms = [e.school, e.school.replace(/[,\s]+(?:london|dublin|paris|berlin|new york|cambridge|oxford|uk|ireland|usa)$/i, ""), e.school.replace(/^the\s+/i, "")].filter(
+      (x, i, a) => x && x.length > 3 && a.indexOf(x) === i
+    );
+    const mine = (o: string) => forms.some((s) => similarity(s, o) >= 0.75 || o.toLowerCase().includes(s.toLowerCase()));
+    const multi = kindOf(c) === "multiselect";
+    if (multi) await keepOnly(c, mine);
+    let ok = false;
+    for (const s of forms) if ((ok = multi ? await multiselectPick(c, s, { accept: (_w, o) => mine(o) }) : await writeValue(c, s))) break;
     // [oh] Not in the tenant's list: its "Other" entry, in a dropdown as well as a multiselect
     // (a required School left empty held the page until the job was given up).
     if (!ok && (kindOf(c) === "multiselect" || kindOf(c) === "dropdown")) {
@@ -481,7 +554,12 @@ async function fillEducation(ctx: Ctx, block: HTMLElement, e: EducationEntry) {
   const degEl = field("degreeF", block);
   if (degEl && degree && kindOf(containerOf(degEl)) === "dropdown") {
     const pick = pickDegreeOption(await optionsOf(containerOf(degEl)).catch(() => [] as string[]), degree);
-    if (pick) degree = pick;
+    if (pick === "") {
+      handled.add(containerOf(degEl));
+      if (isRequired(containerOf(degEl))) ctx.flag(`Degree: ${degree}`, "Not in this employer's list");
+      else ctx.log(`Degree "${degree}" is not in this form's list — left for you`, "warn");
+      degree = "";
+    } else if (pick) degree = pick;
   }
   await fill(ctx, "degreeF", degree, block);
   const fos = field("fieldF", block);
@@ -489,7 +567,23 @@ async function fillEducation(ctx: Ctx, block: HTMLElement, e: EducationEntry) {
     const c = containerOf(fos);
     handled.add(c);
     await pace(ctx);
-    const ok = await writeValue(c, e.field);
+    // "Artificial Intelligence and Machine Learning" is rarely listed; its parent, Computer Science, is.
+    // Never a field that adds a subject you did not study ("… and Robotics").
+    const forms = [e.field];
+    if (/artificial intelligence|machine learning|data science|software engineering|computing|informatics|cyber ?security|computer science/i.test(e.field)) {
+      const lang = (location.pathname.match(/^\/([a-z]{2})-[A-Z]{2}\//) || [])[1] || "en";
+      const local = ({ de: "Informatik", fr: "Informatique", es: "Informática", pt: "Ciência da Computação", it: "Informatica", nl: "Informatica" } as Record<string, string>)[lang];
+      forms.push(...(local ? [local] : []), "Computer Science", "Computer and Information Science", "Computer Science and Engineering");
+    }
+    const exact = (o: string) => forms.some((x) => norm(x) === norm(o) || skillFits(x, o));
+    const kind = kindOf(c);
+    if (kind === "multiselect") await keepOnly(c, exact);
+    const listed = kind === "dropdown" ? await optionsOf(c) : [];
+    let ok = false;
+    for (const x of forms) {
+      const hit = listed.find((o) => norm(o) === norm(x) || skillFits(x, o));
+      if (kind === "dropdown" ? hit && (ok = await selectDropdown(c, hit, 0.95)) : (ok = kind === "multiselect" ? await multiselectPick(c, x, { accept: (_w, o) => exact(o), noRetry: x !== e.field }) : await writeValue(c, x))) break;
+    }
     if (!ok) ctx.log(`Field of study "${e.field}" not in this form's list — left for you`, "warn");
   }
   await fill(ctx, "gpaF", e.gpa, block);
@@ -505,8 +599,26 @@ async function fillEducation(ctx: Ctx, block: HTMLElement, e: EducationEntry) {
   }
 }
 
+/** The form's own upload boxes: other extensions keep hidden file inputs on the page too. */
+function uploadInputs(): HTMLInputElement[] {
+  const own = qa<HTMLInputElement>(sel("fileInput"));
+  const rest = qa<HTMLInputElement>('input[type="file"]').filter((i) => {
+    if (own.includes(i)) return false;
+    if (isVisible(i)) return true;
+    const box = i.parentElement?.closest<HTMLElement>("[data-automation-id]");
+    return !!box && isVisible(box) && /file|upload|attach|resume|document|drop|formField/i.test(box.getAttribute("data-automation-id") || "");
+  });
+  return [...own, ...rest];
+}
+
+/** This very file is in the list: the whole name, since a CV and its letter share their first words. */
+function isUploaded(file: File, root: ParentNode = document): boolean {
+  const n = file.name.toLowerCase();
+  return uploadedFileNames(root).some((x) => x.toLowerCase().includes(n));
+}
+
 async function uploadDocuments(ctx: Ctx) {
-  const inputs = qa<HTMLInputElement>(sel("fileInput") + ', input[type="file"]');
+  const inputs = uploadInputs();
   if (!inputs.length) return;
   const cv = pickCv(ctx);
   const cl = pickCoverLetter(ctx);
@@ -527,14 +639,18 @@ async function uploadDocuments(ctx: Ctx) {
     const names = uploadedFileNames(root);
     if ((hooks.keepExisting?.() || (hooks.advance && !hooks.advance())) && names.length) {
       handled.add(containerOf(cvInput)); // [oh] assist: a CV already attached (yours) is left as it is
-    } else if (!names.some((n) => n.includes(cv.name.slice(0, 12)))) {
+    } else if (!isUploaded(cv, root)) {
       // Remove whatever the resume step / last application left behind.
       for (const del of qa(sel("fileDelete"), root).filter(isVisible)) {
         await humanClick(del);
         await sleep(300);
       }
       ctx.log(`Uploading CV: ${cv.name}`);
-      if (!(await uploadFile(cvInput, cv))) ctx.flag("Resume/CV", "Upload didn't confirm");
+      // A delete redraws the drop zone: the box found before it is no longer on the page.
+      const live = cvInput.isConnected
+        ? cvInput
+        : await waitFor(() => uploadInputs().find((i) => !otherDoc(i) && !/cover|anschreiben|lettre de motivation|carta de presentaci/i.test(labelFor(i))), 6000, 200).catch(() => cvInput);
+      if (!(await uploadFile(live, cv))) ctx.flag("Resume/CV", "Upload didn't confirm");
       await waitStable(400, 10000);
     }
     handled.add(containerOf(cvInput));
@@ -543,13 +659,43 @@ async function uploadDocuments(ctx: Ctx) {
   }
 
   if (cl) {
-    const target = clInput ?? (cvInput?.multiple ? cvInput : null);
-    if (target && !uploadedFileNames().some((n) => n.includes(cl.name.slice(0, 12)))) {
+    let target = clInput ?? (cvInput?.multiple ? cvInput : null);
+    if (target && !target.isConnected) target = uploadInputs().find((i) => (clInput ? /cover|anschreiben|lettre de motivation|carta de presentaci/i.test(labelFor(i)) : i.multiple)) ?? null;
+    if (target && !isUploaded(cl)) {
       ctx.log(`Uploading cover letter: ${cl.name}`);
       await uploadFile(target, cl);
       await waitStable(400, 10000);
     }
   }
+}
+
+/** "Add up to 8 hard and/or soft skills": 8. 0 when the page states no limit. */
+export function skillLimit(t: string): number {
+  const m = /\b(?:up to|maximum(?: of)?|max\.?|no more than|at most)\s+(\d{1,2})\b[^.]{0,40}\bskills?\b/i.exec(t);
+  return m ? Number(m[1]) : 0;
+}
+
+/**
+ * Your skills into Workday's Skills box, `max` at most and never more than the page says. Only an option
+ * that is your skill counts, and a near miss an earlier fill put in ("FASTA" for FastAPI) comes out.
+ * Each skill is tried once per page: re-running the list on every pass added skills without end.
+ */
+export async function addSkills(c: HTMLElement, skills: string[], max: number, wait: () => Promise<void> = async () => {}): Promise<number> {
+  const cap = Math.min(max, skillLimit(text(c.closest('[role="group"], section, fieldset') ?? c)) || max);
+  await keepOnly(c, (x) => skills.some((s) => skillFits(s, x)) || !skills.some((s) => similarity(s, x) >= 0.6));
+  const list = skills.slice(0, Math.max(cap, 10));
+  let added = 0;
+  for (const s of list) {
+    if (multiselectSelected(c).length >= cap) break;
+    const key = location.pathname + "|" + s.toLowerCase();
+    if (skillsTried.has(key)) continue;
+    skillsTried.add(key);
+    if (multiselectSelected(c).some((x) => skillFits(s, x))) continue;
+    await wait();
+    // multiselectPick also tries other names and shorter forms (AWS for "Amazon Web Services (AWS)").
+    if (await multiselectPick(c, s, { min: 0.75, accept: (w, x) => skillFits(w, x) || skillFits(s, x) })) added++;
+  }
+  return added;
 }
 
 /** Entries Workday emptied again (a re-render after "Add Another"): filled once more, twice at most. */
@@ -573,7 +719,7 @@ export async function myExperience(ctx: Ctx): Promise<void> {
   await hooks.beforeExperience?.(); // [oh]
   const p = ctx.profile;
 
-  const work = section("workSection", /work experience|employment history|berufserfahrung|expérience professionnelle|experiencia (laboral|profesional)|experiência profissional|esperienza (lavorativa|professionale)|werkervaring|doświadczenie zawodowe|職歴|工作经历/iu);
+  const work = section("workSection", /work experience|(?:work|job|career|employment) history|professional experience|berufserfahrung|expérience professionnelle|experiencia (laboral|profesional)|experiência profissional|esperienza (lavorativa|professionale)|werkervaring|doświadczenie zawodowe|職歴|工作经历/iu);
   const roles = rolesWithDates(p.work); // [oh]
   if (roles.length < p.work.length) ctx.log(`Work experience: ${p.work.length - roles.length} role(s) without dates left out (Workday requires From / To)`);
   if (work && roles.length) {
@@ -631,21 +777,7 @@ export async function myExperience(ctx: Ctx): Promise<void> {
   if (skillsEl) {
     const c = containerOf(skillsEl);
     handled.add(c);
-    // Hard stop at 10, counting skills already in the box, and each skill tried once per page:
-    // re-running the list on every pass added skills without end.
-    const max = Math.min(10, ctx.settings.maxSkills || 10);
-    const list = (ctx.docs?.tailored?.skills ?? p.skills).slice(0, max);
-    let added = 0;
-    for (const s of list) {
-      if (multiselectSelected(c).length >= max) break;
-      const key = location.pathname + "|" + s.toLowerCase();
-      if (skillsTried.has(key)) continue;
-      skillsTried.add(key);
-      if (multiselectSelected(c).some((x) => similarity(x, s) >= 0.85)) continue;
-      await pace(ctx);
-      // multiselectPick also tries other names and shorter forms (AWS for "Amazon Web Services (AWS)").
-      if (await multiselectPick(c, s, { min: 0.75 })) added++;
-    }
+    const added = await addSkills(c, ctx.docs?.tailored?.skills ?? p.skills, Math.min(10, ctx.settings.maxSkills || 10), () => pace(ctx));
     ctx.log(`Skills: ${added} added`);
   }
 
@@ -656,8 +788,19 @@ export async function myExperience(ctx: Ctx): Promise<void> {
   const sites = [field("linkedin") ? "" : li, p.personal.github, p.personal.website].filter(Boolean);
   const web = section("webSection", /^(websites?|webseiten?|sites? web|sitios web|sites|siti web|websites?|strony)/iu);
   if (web && sites.length) {
-    const bs = await ensureBlockCount(ctx, web, "urlF", sites.length);
-    for (let i = 0; i < Math.min(bs.length, sites.length); i++) await fill(ctx, "urlF", sites[i], bs[i]);
+    const put = async () => {
+      const bs = await ensureBlockCount(ctx, web, "urlF", sites.length);
+      for (let i = 0; i < Math.min(bs.length, sites.length); i++) await fill(ctx, "urlF", sites[i], bs[i]);
+    };
+    await put();
+    // "You can't add duplicate website URLs.": a draft from an earlier run keeps entries Workday still
+    // counts. Every entry goes, then the addresses are added once more.
+    await sleep(400);
+    if ([text(web), ...qa(sel("errorBanner") + "," + sel("errorMessage")).filter(isVisible).map(text)].some((t) => /duplicate (?:website|url)/i.test(t))) {
+      ctx.log("Workday counted a website twice — adding them again", "warn");
+      await ensureBlockCount(ctx, web, "urlF", 0);
+      await put();
+    }
   }
   await fill(ctx, "linkedin", li);
 }
@@ -686,6 +829,22 @@ export async function resumeUpload(ctx: Ctx): Promise<void> {
 
 /* ---------------- Voluntary Disclosures ---------------- */
 
+/** The one option sharing the most words with your answer; "" on a tie or when nothing fits. */
+export function closestOption(wanted: string, options: string[]): string {
+  const STOP = /^(?:or|and|of|the|a|an|american|background|any|other|origin|descent|ireland|irish|uk|us|usa|not|no|non|i|am|do)$/;
+  const words = (t: string) => t.toLowerCase().match(/\p{L}+/gu) ?? [];
+  const want = words(wanted).filter((w) => !STOP.test(w));
+  const scored = options
+    .filter((o) => !DECLINE_RX.test(o))
+    .map((o) => {
+      const n = want.filter((w) => words(o).includes(w)).length;
+      return { o, n: n && /\bother\b/i.test(o) ? n - 0.5 : n };
+    })
+    .filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n);
+  return !scored[0] || scored[1]?.n === scored[0].n ? "" : scored[0].o;
+}
+
 async function eeo(ctx: Ctx, key: AidKey, pref: string, label: string) {
   const el = field(key);
   if (!el) return;
@@ -702,6 +861,11 @@ async function eeo(ctx: Ctx, key: AidKey, pref: string, label: string) {
     }
   } else {
     ok = await writeValue(c, wanted);
+  }
+  // Your answer is worded for a US form, the list is another country's ("African (Ireland)").
+  if (!ok && wanted !== "decline") {
+    const best = closestOption(wanted, await optionsOf(c));
+    if (best) ok = await writeValue(c, best).catch(() => false);
   }
   if (!ok && isRequired(c)) ctx.flag(label, `Couldn't pick "${wanted === "decline" ? "decline to answer" : wanted}"`);
 }

@@ -26,6 +26,7 @@
  * The engine's own messages (wd:cred:*, wd:progress …) are answered here, in
  * the page, from chrome.storage.local — the service worker never sees them.
  */
+import { addSkills } from "../workday/steps.js";
 import { HANDOFF_PAGES, autoResume, isActive, startRun, stopRun } from "../workday/engine.js";
 import { activeStepName, detectPage, hasWorkdayApp, isWorkdayHost, nextButton, tenantHost } from "../workday/detect.js";
 import { field, similarity, sleep } from "../workday/dom.js";
@@ -808,14 +809,7 @@ async function fillSkills(): Promise<void> {
   const list = box ? await skillsList() : [];
   if (!box || !list.length) return;
   const c = (box.closest('[data-automation-id^="formField"]') as HTMLElement | null) ?? box;
-  let added = 0;
-  for (const s of list.slice(0, SKILLS_MAX)) {
-    if (detectPage() !== "myExperience" || multiselectSelected(c).length >= SKILLS_MAX) break;
-    if (multiselectSelected(c).some((x) => similarity(x, s) >= 0.85)) continue;
-    // multiselectPick tries other names and shorter forms itself (AWS for "Amazon Web Services (AWS)").
-    if (await multiselectPick(c, s, { min: 0.75 })) added++;
-    await sleep(150);
-  }
+  const added = await addSkills(c, list, SKILLS_MAX, () => sleep(150));
   say(`skills: ${added} added`);
 }
 

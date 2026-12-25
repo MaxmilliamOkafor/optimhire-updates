@@ -89,6 +89,8 @@ const CONTACT_RULES = [Q.firstName, Q.lastName, Q.fullName, Q.email, Q.phone, Q.
 const YES_NO_RX = /^\W*(do|does|did|are|is|was|were|will|would|have|has|had|can|could|should)\b(?!.*\b(provide|share|enter|url|link|what|which|profile)\b)/iu;
 /** [oh] Someone else's details (referee, emergency contact, manager): never yours. */
 const OTHER_PERSON_RX = /(?=.*\b(emergency|next of kin|referees?|references?|referrer|referred|supervisors?|managers?|spouse|guardian)\b)(?=.*\b(name|e-?mail|phone|telephone|mobile|number|contact|address|relationship)\b)(?!.*\bhear\b)/iu;
+/** [oh] "What was your work email?" (a past job there): not your own address or phone. */
+const WORK_CONTACT_RX = /\b(was|were) your (work|office|employee|staff|corporate|company|business)\b|\b(work|corporate|company|business|office) (e-?mail|telephone|phone)\b|\b(employee|staff) (id|number)\b/iu;
 const CONTACT_RX = new RegExp(
   CONTACT_RULES
     .map((r) => r.source)
@@ -192,8 +194,13 @@ export async function resolveAnswer(
   }
 
   const asks = YES_NO_RX.test(label);
-  if (!asks && OTHER_PERSON_RX.test(label)) return null;
+  if (!asks && (OTHER_PERSON_RX.test(label) || WORK_CONTACT_RX.test(label))) return null;
   const contact = !asks && CONTACT_RX.test(label);
+  // [oh] "Today's date" in a date box.
+  if (kind === "date" && /\b(today'?s|current) date\b|^date (signed|of signature)|^signature date/i.test(label)) {
+    const d = new Date();
+    return { answer: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`, source: "rule" };
+  }
 
   // [oh] Knockout questions: the user's true answer, before anything that could guess.
   if (hooks.knockout && !contact) {

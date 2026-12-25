@@ -342,8 +342,27 @@ export function multiselectSelected(target: HTMLElement): string[] {
   return qa(sel("selectedItem"), target).map(text).filter(Boolean);
 }
 
-function visibleOptions(): HTMLElement[] {
+/** The choices of this search box's own list (Workday ties the two by data-uxi-multiselect-id),
+ *  else whatever list is open. */
+function visibleOptions(input?: HTMLElement | null): HTMLElement[] {
+  const id = input?.getAttribute("data-uxi-multiselect-id");
+  if (id) {
+    const roots = qa(`[data-uxi-popup-anchor="${CSS.escape(id)}"], [data-associated-widget="${CSS.escape(id)}"] [data-automation-id="activeListContainer"]`).filter(isVisible);
+    const own = [...new Set(roots.flatMap((r) => qa(sel("promptOption"), r)))].filter(isVisible);
+    if (own.length) return own;
+  }
   return qa(sel("promptOption")).filter(isVisible);
+}
+
+/** Long lists draw only the rows in their box: one page further down, or null at the end. */
+async function scrollOptions(input: HTMLElement): Promise<HTMLElement[] | null> {
+  let box = visibleOptions(input).pop()?.parentElement ?? null;
+  while (box && box !== document.body && !(box.scrollHeight > box.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+  if (!box || box === document.body || box.scrollTop + box.clientHeight >= box.scrollHeight - 2) return null;
+  box.scrollTop += Math.max(48, box.clientHeight - 24);
+  box.dispatchEvent(new Event("scroll", { bubbles: true }));
+  await sleep(300);
+  return settledOptions(3000, input);
 }
 
 /** Workday's "loading" spinner, shown while a prompt searches. */
@@ -355,21 +374,30 @@ function spinning(): boolean {
  * Options once the search has finished and the list stopped changing. Picking while the
  * spinner shows clicks a row that is about to be replaced.
  */
-async function settledOptions(timeout = 6000): Promise<HTMLElement[]> {
+function noItems(): boolean {
+  return qa('[data-automation-id="noItems"], [data-automation-id="noResults"], [data-automation-id="activeListContainer"], [role="listbox"]').some(
+    (e) => isVisible(e) && /^(no (items|results|matches)\b|keine (elemente|ergebnisse|treffer)|aucun |sin resultados|no hay |nenhum )/i.test(text(e))
+  );
+}
+async function settledOptions(timeout = 6000, input?: HTMLElement | null): Promise<HTMLElement[]> {
   const end = Date.now() + timeout;
   let last = "";
   let stableSince = Date.now();
   while (Date.now() < end) {
-    const o = visibleOptions();
+    const o = visibleOptions(input);
     const sig = o.map(text).join("|");
     if (sig !== last) {
       last = sig;
       stableSince = Date.now();
     }
-    if (o.length && !spinning() && Date.now() - stableSince >= 200) return o;
+    const quiet = spinning() ? 0 : Date.now() - stableSince;
+    if (spinning()) stableSince = Date.now();
+    if (o.length && quiet >= 200) return o;
+    // Nothing found: Workday says so ("No Items."), or stays quiet; no use waiting the rest out.
+    if (!o.length && (quiet >= 3000 || (quiet >= 500 && noItems()))) return [];
     await sleep(100);
   }
-  return visibleOptions();
+  return visibleOptions(input);
 }
 
 /** Other names a skill / source goes by in Workday's lists. */
@@ -390,6 +418,27 @@ const MULTI_ALIASES: [RegExp, string[]][] = [
   [/^linkedin$/i, ["LinkedIn", "LinkedIn Jobs", "LinkedIn.com"]],
 ];
 
+const SKILL_GENERIC = new Set(["programming", "language", "languages", "software", "framework", "library", "platform", "database", "tool", "tools", "the", "and", "development", "computer", "cloud", "services", "service", "system", "systems"]);
+const skillWords = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}+#.\s]/gu, " ").replace(/\.(?=\s|$)/g, " ").split(/\s+/).filter(Boolean);
+/**
+ * Is Workday's skill yours? The same name, its bracketed short form, or your words with only
+ * generic ones around them ("Python (Programming Language)"). By likeness alone "FASTA" went in
+ * for FastAPI, "SAP Frontend" for Frontend and JavaScript for Java.
+ */
+export function skillFits(mine: string, theirs: string): boolean {
+  const names = [mine, ...MULTI_ALIASES.filter(([rx]) => rx.test(mine.trim())).flatMap(([, alts]) => alts)];
+  return names.some((n) => sameSkill(n, theirs));
+}
+function sameSkill(a: string, b: string): boolean {
+  const n = (x: string) => skillWords(x).join(" ");
+  const parts = (x: string) => [x.match(/\(([^)]+)\)/)?.[1] ?? "", x.replace(/\s*\([^)]*\)\s*/g, " ").trim()];
+  if (!n(a) || !n(b)) return false;
+  for (const x of [a, ...parts(a)]) for (const y of [b, ...parts(b)]) if (n(x) && n(x) === n(y)) return true;
+  const mw = skillWords(parts(a)[1] || a);
+  const tw = skillWords(parts(b)[1] || b);
+  return mw.length > 0 && mw.every((w) => tw.includes(w)) && tw.every((w) => mw.includes(w) || SKILL_GENERIC.has(w));
+}
+
 /** What to type for `wanted`: itself, its aliases, then the shorter forms (a shorter search finds more). */
 export function searchTerms(wanted: string): string[] {
   const out = [wanted];
@@ -398,16 +447,40 @@ export function searchTerms(wanted: string): string[] {
   return [...new Set(out)].slice(0, 5);
 }
 
-/** Remove chips added since `before` that are not what was asked for (`term`: the search typed). */
-async function dropWrongPicks(target: HTMLElement, before: number, wanted: string, term: string, min: number) {
-  const items = qa(sel("selectedItem"), target);
-  for (const it of items.slice(before).reverse()) {
-    const t = text(it);
-    if (similarity(wanted, t) >= min || (term && similarity(term, t) >= Math.max(min, 0.85))) continue;
-    const del = q('[data-automation-id="DELETE_charm"]', it) ?? q('[aria-label*="remove" i], [aria-label*="delete" i]', it);
-    if (!del) continue;
+/** Take one chip off: its delete charm, else the Delete key as Workday says ("press delete to clear value"). */
+export async function removeChip(chip: HTMLElement): Promise<boolean> {
+  const name = text(chip);
+  const gone = () => !chip.isConnected || text(chip) !== name;
+  const del = q('[data-automation-id="DELETE_charm"]', chip) ?? q('[aria-label*="remove" i], [aria-label*="delete" i]', chip);
+  if (del) {
     await humanClick(del);
-    await sleep(150);
+    await sleep(200);
+  }
+  for (const [k, code] of [["Delete", 46], ["Backspace", 8]] as const) {
+    if (gone()) return true;
+    chip.focus?.();
+    for (const t of ["keydown", "keyup"]) {
+      const e = new KeyboardEvent(t, { key: k, code: k, bubbles: true, cancelable: true });
+      Object.defineProperty(e, "keyCode", { get: () => code });
+      chip.dispatchEvent(e);
+    }
+    await sleep(200);
+  }
+  return gone();
+}
+
+/** Take off every chip `keep` rejects (a wrong school left from before). */
+export async function keepOnly(target: HTMLElement, keep: (name: string) => boolean): Promise<void> {
+  for (const chip of qa('[data-automation-id="selectedItem"]', target)) if (text(chip) && !keep(text(chip))) await removeChip(chip);
+}
+
+/** Remove chips added since `had` that are not what was asked for (`term`: the search typed). */
+async function dropWrongPicks(target: HTMLElement, had: string[], wanted: string, term: string, min: number, accept?: (wanted: string, option: string) => boolean) {
+  for (const it of qa('[data-automation-id="selectedItem"]', target).reverse()) {
+    const t = text(it);
+    if (!t || had.includes(t)) continue;
+    if (accept ? accept(wanted, t) : similarity(wanted, t) >= min || (term && similarity(term, t) >= Math.max(min, 0.85))) continue;
+    await removeChip(it);
   }
 }
 
@@ -416,20 +489,24 @@ async function dropWrongPicks(target: HTMLElement, before: number, wanted: strin
  * study, ethnicity). Hierarchical prompts are walked one level at a time.
  * `path` names the option to take at each level of a folder-style list
  * ("Social Media" → "LinkedIn"); `fallbackFirst` takes the first row of the
- * last level when nothing matches; `noRetry` types `wanted` only.
+ * last level when nothing matches; `noRetry` types `wanted` only; `accept` is a stricter test than
+ * likeness for what counts as the one wanted.
  */
 export async function multiselectPick(
   target: HTMLElement,
   wanted: string,
-  opts: { min?: number; fallbackFirst?: boolean; path?: string[]; noRetry?: boolean } = {}
+  opts: { min?: number; fallbackFirst?: boolean; path?: string[]; noRetry?: boolean; accept?: (wanted: string, option: string) => boolean } = {}
 ): Promise<boolean> {
   const min = opts.min ?? 0.6;
-  if (multiselectSelected(target).some((s) => similarity(wanted, s) >= 0.85)) return true;
+  const { accept } = opts;
+  const only = (els: HTMLElement[], w: string) => (accept ? els.filter((e) => accept(w, text(e))) : els);
+  if (multiselectSelected(target).some((s) => (accept ? accept(wanted, s) : similarity(wanted, s) >= 0.85))) return true;
   const input = q<HTMLInputElement>(sel("searchBox"), target) ?? q<HTMLInputElement>("input", target);
   if (!input) return false;
   const path = opts.path?.length ? opts.path : [wanted];
   const terms = opts.noRetry || opts.path ? [path[0]] : searchTerms(wanted);
-  const before = multiselectSelected(target).length;
+  const had = multiselectSelected(target);
+  const before = had.length;
   for (const term of terms) {
     await humanClick(input);
     // A folder-style list opens on a click; a search needs the text, then Enter (typing alone lists nothing).
@@ -443,12 +520,26 @@ export async function multiselectPick(
     }
     await sleep(250);
     // Enter can select whatever row is highlighted (it picked "Accounting" for Field of Study).
-    if (!opts.path && !opts.fallbackFirst) await dropWrongPicks(target, before, wanted, term, min);
+    if (!opts.path && !opts.fallbackFirst) await dropWrongPicks(target, had, wanted, term, min, accept);
     for (let depth = 0; depth < 3; depth++) {
-      const options = await settledOptions(depth ? 4000 : 6000);
+      let options = await settledOptions(depth ? 4000 : 6000, input);
       if (!options.length) break;
+      // The Enter that ran the search may already have added it: a click now would take it off again.
+      if (!opts.path && multiselectSelected(target).some((s) => !had.includes(s) && (accept ? accept(wanted, s) : similarity(wanted, s) >= 0.85))) {
+        if (input.value) setNativeValue(input, "");
+        blur(input);
+        return true;
+      }
       const want = opts.path ? path[Math.min(depth, path.length - 1)] : wanted;
-      let match = bestMatch(options, want, min) ?? (term !== wanted ? bestMatch(options, term, Math.max(min, 0.85)) : null);
+      const find = (els: HTMLElement[]) =>
+        bestMatch(only(els, want), want, accept ? 0 : min) ?? (term !== wanted ? bestMatch(only(els, wanted), term, Math.max(min, 0.85)) : null);
+      let match = find(options);
+      for (let k = 0; !match && k < 8; k++) {
+        const more = await scrollOptions(input);
+        if (!more) break;
+        options = more;
+        match = find(options);
+      }
       if (!match && opts.fallbackFirst && (!opts.path || depth >= path.length - 1)) match = options[0];
       if (!match) break;
       const picked = text(match);
@@ -456,10 +547,23 @@ export async function multiselectPick(
         blur(input);
         return true;
       }
+      const row = match.closest('[role="option"], li') ?? match;
+      const box = row.querySelector<HTMLInputElement>('input[type="checkbox"], input[type="radio"]');
+      const added = () => multiselectSelected(target).some((s) => !had.includes(s));
       await humanClick(match);
       await sleep(250);
-      if (spinning()) await settledOptions(3000);
-      if (!opts.path && !opts.fallbackFirst) await dropWrongPicks(target, before, picked, "", 0.85);
+      // On live sites a choice is a row with a tick box before its text; where the text takes no click, the box does.
+      if (box && !added() && !(await waitFor(added, 1000, 60).catch(() => false)) && box.isConnected && !ticked(match)) {
+        await humanClick(box);
+        await waitFor(added, 1000, 60).catch(() => false);
+      }
+      if (spinning()) await settledOptions(3000, input);
+      if (!opts.path && !opts.fallbackFirst) await dropWrongPicks(target, had, picked, "", 0.85);
+      // A folder that was an answer ("104 Job Board (Taiwan)" read as the "Job Board" folder): taken off again.
+      else if (opts.path && !opts.fallbackFirst && depth < path.length - 1 && added()) {
+        await dropWrongPicks(target, had, wanted, "", min, accept);
+        break;
+      }
       // A single-choice prompt (phone code) replaces its chip, so the count alone can't tell.
       if (multiselectSelected(target).length > before || multiselectSelected(target).some((x) => similarity(picked, x) >= 0.85)) {
         blur(input);
@@ -474,7 +578,7 @@ export async function multiselectPick(
   if (input.value) setNativeValue(input, "");
   blur(input);
   await sleep(80);
-  return multiselectSelected(target).length > before || multiselectSelected(target).some((s) => similarity(wanted, s) >= 0.6);
+  return multiselectSelected(target).length > before || multiselectSelected(target).some((s) => (accept ? accept(wanted, s) : similarity(wanted, s) >= 0.6));
 }
 
 /**
@@ -527,6 +631,16 @@ export async function selectRadio(target: HTMLElement, wanted: string): Promise<
   if ((best as HTMLInputElement).checked) return true;
   await humanClick(best);
   await sleep(80);
+  // A hidden radio under a styled circle: pressed directly, then by its label.
+  const on = () => (best as HTMLInputElement).checked || best!.getAttribute("aria-checked") === "true";
+  if (!on()) {
+    best.click();
+    await sleep(80);
+  }
+  if (!on() && best.id) {
+    document.querySelector<HTMLElement>(`label[for="${CSS.escape(best.id)}"]`)?.click();
+    await sleep(80);
+  }
   return radioValue(target) === optionLabel(best);
 }
 
@@ -535,9 +649,20 @@ export async function setCheckbox(target: HTMLElement, checked: boolean): Promis
   if (!box) return false;
   const isOn = () => (box as HTMLInputElement).checked || box.getAttribute("aria-checked") === "true";
   if (isOn() === checked) return true;
-  await humanClick(box);
-  await sleep(80);
-  return isOn() === checked;
+  // A box can drop the first click (the terms box after going back through the pages), or untick
+  // itself on the redraw: each try waits for it to settle, and a tick counts only once it holds.
+  const settled = async () => {
+    for (let i = 0; i < 6 && isOn() !== checked; i++) await sleep(80);
+    if (isOn() !== checked) return false;
+    await sleep(200);
+    return isOn() === checked;
+  };
+  for (const native of [false, true, false]) {
+    if (native) box.click();
+    else await humanClick(box);
+    if (await settled()) return true;
+  }
+  return false;
 }
 
 /** Pick one checkbox in a group by label (e.g. disability status). */

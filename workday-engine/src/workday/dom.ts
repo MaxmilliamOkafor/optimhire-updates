@@ -2,7 +2,7 @@
  * DOM helpers for Workday's React SPA: waiting for the page to settle,
  * visibility, label resolution, robust clicking and fuzzy option matching.
  */
-import { AID, LABELS, sel, type AidKey } from "./selectors.js";
+import { IDS, AID, LABELS, sel, type AidKey } from "./selectors.js";
 import { COUNTRY_ALIASES, DECLINE_RX as DECLINE_I18N, OPTION_SYNONYMS } from "./i18n.js";
 
 export class Aborted extends Error {
@@ -123,6 +123,11 @@ export function isRequired(container: HTMLElement): boolean {
 export function field(key: AidKey, root: ParentNode = document): HTMLElement | null {
   const hit = byAid(key, root);
   if (hit) return hit;
+  const id = IDS[key];
+  if (id) {
+    const el = qa(id, root).find((e) => isVisible(e) || isVisible(e.parentElement));
+    if (el) return el;
+  }
   const rx = LABELS[key];
   if (!rx) return null;
   for (const c of qa('[data-automation-id^="formField-"]', root)) {
@@ -191,13 +196,35 @@ export function norm(s: string): string {
   return t.replace(/[^\p{L}\p{N}+ ]+/gu, " ").replace(/\s+/g, " ").trim();
 }
 
+/** An option naming a country in brackets ("EU Citizen (Lithuania)"). */
+const COUNTRY_IN_BRACKETS = /\((?:austria|belgium|bulgaria|croatia|cyprus|czech(?:ia| republic)?|denmark|estonia|finland|france|germany|greece|hungary|ireland|italy|latvia|lithuania|luxembourg|malta|netherlands|poland|portugal|romania|slovakia|slovenia|spain|sweden|united kingdom|uk|united states|usa|us|canada|india|china|brazil|mexico|nigeria|switzerland|norway|iceland)\)\s*$/i;
+const NEGATIVE = /\b(?:non|not|no|never|none|cannot|without)\b|n['’]t\b/i;
+const LATIN = /^[\p{Script=Latin}\p{N}+ ]*$/u;
+
 export function similarity(a: string, b: string): number {
   const x = norm(a);
   const y = norm(b);
   if (!x || !y) return 0;
   if (x === y) return 1;
-  if (y.startsWith(x) || x.startsWith(y)) return 0.92;
-  if (y.includes(x) || x.includes(y)) return 0.85;
+  // A citizenship option for a country you never named is not yours: "EU Citizen" is not "EU Citizen (Lithuania)".
+  for (const [w, o] of [[a, b], [b, a]]) {
+    const m = o.match(COUNTRY_IN_BRACKETS);
+    if (m && /citizen|national|passport|resident/i.test(o) && !norm(w).includes(norm(m[0]))) return 0.4;
+  }
+  const holds = (long: string, short: string) => (" " + long + " ").includes(" " + short + " ");
+  // "EU Citizen" is the opposite of "Non EU Citizen", never close to it.
+  if (NEGATIVE.test(a) !== NEGATIVE.test(b) && (holds(y, x) || holds(x, y))) return 0.3;
+  // Its own short form in brackets, before a longer name that only starts with it (AWS / AWS Lambda).
+  const short = (s: string) => norm(s.match(/\(([^()]{2,30})\)\s*$/)?.[1] ?? "");
+  if ((short(b) && short(b) === x) || (short(a) && short(a) === y)) return 0.95;
+  // A plain "No" for an option written out ("I do not require sponsorship").
+  if ((x === "no" && NEGATIVE.test(b)) || (y === "no" && NEGATIVE.test(a))) {
+    const o = x === "no" ? y : x;
+    return DECLINE_RX.test(o) || /not applicable|none of|no preference/.test(o) ? 0.2 : o.startsWith("no ") ? 0.92 : 0.85;
+  }
+  // Short words count as whole words only: "Male" is not in "Female", "No" not in "Norway".
+  const whole = Math.min(x.length, y.length) < 5 && LATIN.test(x) && LATIN.test(y);
+  if (whole ? holds(y, x) || holds(x, y) : y.includes(x) || x.includes(y)) return y.startsWith(x) || x.startsWith(y) ? 0.92 : 0.85;
   const tx = new Set(x.split(" "));
   const ty = new Set(y.split(" "));
   let inter = 0;

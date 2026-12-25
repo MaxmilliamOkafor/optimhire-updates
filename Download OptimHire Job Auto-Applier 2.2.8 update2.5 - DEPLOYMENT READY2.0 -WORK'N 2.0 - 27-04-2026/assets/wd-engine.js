@@ -490,7 +490,7 @@
     next: ["pageFooterNextButton", "bottom-navigation-next-button", "btnNext", "btnSubmit"],
     back: ["pageFooterBackButton", "bottom-navigation-back-button"],
     errorBanner: ["errorBanner", "errorSection", "errorHeading"],
-    errorMessage: ["errorMessage", "inputAlert"],
+    errorMessage: ["errorMessage", "inputAlert", "inputError"],
     spinner: ["loadingSpinner", "wd-LoadingPanel"],
     // Generic controls
     searchBox: ["searchBox"],
@@ -503,7 +503,7 @@
     addButton: ["add-button", "Add", "addButton", "btnAddWorkHistory", "btnAddEducationHistory"],
     deleteBlock: ["panel-set-delete-button"],
     // My Information
-    source: ["sourceDropdown", "formField-sourceDropdown", "formField-source--source"],
+    source: ["sourceDropdown", "formField-sourceDropdown", "formField-source--source", "formField-source", "formField-sourcePrompt"],
     previousWorker: ["previousWorker", "formField-candidateIsPreviousWorker"],
     country: ["countryDropdown", "formField-countryDropdown", "formField-country", "public-site-address-country-input-base"],
     firstName: ["legalNameSection_firstName", "formField-legalName--firstName", "infoFirstName"],
@@ -585,7 +585,8 @@
     country: Q.country,
     source: Q.source,
     previousWorker: Q.previouslyWorked,
-    email: Q.email,
+    // Your own address only: "What was your work email?" (a past job) is not it.
+    email: new RegExp(`^(?!.*\\b(?:was your|work|business|corporate|company|office|previous|former|past|referr\\w*|managers?|supervisors?|references?|referees?|emergency|recruiter)\\b).*(?:${Q.email.source})`, "iu"),
     linkedin: Q.linkedin,
     jobTitleF: /job title|position title|berufsbezeichnung|stellenbezeichnung|intitulé du poste|titre du poste|(puesto|cargo)|título del puesto|título do cargo|qualifica|titolo|functietitel|stanowisko|職種|职位/iu,
     companyF: /company|employer|unternehmen|arbeitgeber|firma|entreprise|employeur|empresa|empleador|empregador|azienda|datore|bedrijf|werkgever|pracodawca|会社|公司/iu,
@@ -602,6 +603,25 @@
     veteran: Q.veteran,
     selfIdName: /^(name|nom|nombre|nome|naam|imię|氏名|姓名)/iu,
     selfIdDate: /date|datum|fecha|data|日付|日期/iu
+  };
+  var IDS = {
+    source: "#source--source",
+    country: "#country--country",
+    firstName: "#name--legalName--firstName",
+    lastName: "#name--legalName--lastName",
+    address1: "#address--addressLine1",
+    address2: "#address--addressLine2",
+    city: "#address--city",
+    region: "#address--countryRegion",
+    postal: "#address--postalCode",
+    phoneType: "#phoneNumber--phoneType",
+    phoneCode: "#phoneNumber--countryPhoneCode",
+    phoneNumber: "#phoneNumber--phoneNumber",
+    phoneExt: "#phoneNumber--extension",
+    email: 'input[name="emailAddress"]',
+    jobTitleF: 'input[name="jobTitle"]',
+    companyF: 'input[name="companyName"]',
+    locationF: 'input[name="location"]'
   };
 
   // src/workday/dom.ts
@@ -700,6 +720,11 @@
   function field(key2, root2 = document) {
     const hit = byAid(key2, root2);
     if (hit) return hit;
+    const id = IDS[key2];
+    if (id) {
+      const el = qa(id, root2).find((e) => isVisible(e) || isVisible(e.parentElement));
+      if (el) return el;
+    }
     const rx2 = LABELS[key2];
     if (!rx2) return null;
     for (const c of qa('[data-automation-id^="formField-"]', root2)) {
@@ -749,13 +774,28 @@
     t = t.normalize("NFD").replace(new RegExp("\\p{M}+", "gu"), "");
     return t.replace(/[^\p{L}\p{N}+ ]+/gu, " ").replace(/\s+/g, " ").trim();
   }
+  var COUNTRY_IN_BRACKETS = /\((?:austria|belgium|bulgaria|croatia|cyprus|czech(?:ia| republic)?|denmark|estonia|finland|france|germany|greece|hungary|ireland|italy|latvia|lithuania|luxembourg|malta|netherlands|poland|portugal|romania|slovakia|slovenia|spain|sweden|united kingdom|uk|united states|usa|us|canada|india|china|brazil|mexico|nigeria|switzerland|norway|iceland)\)\s*$/i;
+  var NEGATIVE = /\b(?:non|not|no|never|none|cannot|without)\b|n['’]t\b/i;
+  var LATIN = /^[\p{Script=Latin}\p{N}+ ]*$/u;
   function similarity(a, b) {
     const x = norm(a);
     const y = norm(b);
     if (!x || !y) return 0;
     if (x === y) return 1;
-    if (y.startsWith(x) || x.startsWith(y)) return 0.92;
-    if (y.includes(x) || x.includes(y)) return 0.85;
+    for (const [w, o] of [[a, b], [b, a]]) {
+      const m = o.match(COUNTRY_IN_BRACKETS);
+      if (m && /citizen|national|passport|resident/i.test(o) && !norm(w).includes(norm(m[0]))) return 0.4;
+    }
+    const holds = (long, short2) => (" " + long + " ").includes(" " + short2 + " ");
+    if (NEGATIVE.test(a) !== NEGATIVE.test(b) && (holds(y, x) || holds(x, y))) return 0.3;
+    const short = (s) => norm(s.match(/\(([^()]{2,30})\)\s*$/)?.[1] ?? "");
+    if (short(b) && short(b) === x || short(a) && short(a) === y) return 0.95;
+    if (x === "no" && NEGATIVE.test(b) || y === "no" && NEGATIVE.test(a)) {
+      const o = x === "no" ? y : x;
+      return DECLINE_RX2.test(o) || /not applicable|none of|no preference/.test(o) ? 0.2 : o.startsWith("no ") ? 0.92 : 0.85;
+    }
+    const whole = Math.min(x.length, y.length) < 5 && LATIN.test(x) && LATIN.test(y);
+    if (whole ? holds(y, x) || holds(x, y) : y.includes(x) || x.includes(y)) return y.startsWith(x) || x.startsWith(y) ? 0.92 : 0.85;
     const tx = new Set(x.split(" "));
     const ty = new Set(y.split(" "));
     let inter = 0;
@@ -1026,27 +1066,50 @@
   function multiselectSelected(target) {
     return qa(sel("selectedItem"), target).map(text).filter(Boolean);
   }
-  function visibleOptions() {
+  function visibleOptions(input) {
+    const id = input?.getAttribute("data-uxi-multiselect-id");
+    if (id) {
+      const roots = qa(`[data-uxi-popup-anchor="${CSS.escape(id)}"], [data-associated-widget="${CSS.escape(id)}"] [data-automation-id="activeListContainer"]`).filter(isVisible);
+      const own = [...new Set(roots.flatMap((r) => qa(sel("promptOption"), r)))].filter(isVisible);
+      if (own.length) return own;
+    }
     return qa(sel("promptOption")).filter(isVisible);
+  }
+  async function scrollOptions(input) {
+    let box = visibleOptions(input).pop()?.parentElement ?? null;
+    while (box && box !== document.body && !(box.scrollHeight > box.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    if (!box || box === document.body || box.scrollTop + box.clientHeight >= box.scrollHeight - 2) return null;
+    box.scrollTop += Math.max(48, box.clientHeight - 24);
+    box.dispatchEvent(new Event("scroll", { bubbles: true }));
+    await sleep(300);
+    return settledOptions(3e3, input);
   }
   function spinning() {
     return qa(sel("spinner")).some(isVisible) || qa('[data-automation-id*="oading"], [aria-busy="true"]').some(isVisible);
   }
-  async function settledOptions(timeout = 6e3) {
+  function noItems() {
+    return qa('[data-automation-id="noItems"], [data-automation-id="noResults"], [data-automation-id="activeListContainer"], [role="listbox"]').some(
+      (e) => isVisible(e) && /^(no (items|results|matches)\b|keine (elemente|ergebnisse|treffer)|aucun |sin resultados|no hay |nenhum )/i.test(text(e))
+    );
+  }
+  async function settledOptions(timeout = 6e3, input) {
     const end = Date.now() + timeout;
     let last = "";
     let stableSince = Date.now();
     while (Date.now() < end) {
-      const o = visibleOptions();
+      const o = visibleOptions(input);
       const sig = o.map(text).join("|");
       if (sig !== last) {
         last = sig;
         stableSince = Date.now();
       }
-      if (o.length && !spinning() && Date.now() - stableSince >= 200) return o;
+      const quiet = spinning() ? 0 : Date.now() - stableSince;
+      if (spinning()) stableSince = Date.now();
+      if (o.length && quiet >= 200) return o;
+      if (!o.length && (quiet >= 3e3 || quiet >= 500 && noItems())) return [];
       await sleep(100);
     }
-    return visibleOptions();
+    return visibleOptions(input);
   }
   var MULTI_ALIASES = [
     [/^aws$|amazon web services/i, ["Amazon Web Services (AWS)", "AWS", "Amazon Web Services"]],
@@ -1064,31 +1127,69 @@
     [/^sql$/i, ["SQL (Programming Language)", "SQL"]],
     [/^linkedin$/i, ["LinkedIn", "LinkedIn Jobs", "LinkedIn.com"]]
   ];
+  var SKILL_GENERIC = /* @__PURE__ */ new Set(["programming", "language", "languages", "software", "framework", "library", "platform", "database", "tool", "tools", "the", "and", "development", "computer", "cloud", "services", "service", "system", "systems"]);
+  var skillWords = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}+#.\s]/gu, " ").replace(/\.(?=\s|$)/g, " ").split(/\s+/).filter(Boolean);
+  function skillFits(mine, theirs) {
+    const names = [mine, ...MULTI_ALIASES.filter(([rx2]) => rx2.test(mine.trim())).flatMap(([, alts]) => alts)];
+    return names.some((n) => sameSkill(n, theirs));
+  }
+  function sameSkill(a, b) {
+    const n = (x) => skillWords(x).join(" ");
+    const parts = (x) => [x.match(/\(([^)]+)\)/)?.[1] ?? "", x.replace(/\s*\([^)]*\)\s*/g, " ").trim()];
+    if (!n(a) || !n(b)) return false;
+    for (const x of [a, ...parts(a)]) for (const y of [b, ...parts(b)]) if (n(x) && n(x) === n(y)) return true;
+    const mw = skillWords(parts(a)[1] || a);
+    const tw = skillWords(parts(b)[1] || b);
+    return mw.length > 0 && mw.every((w) => tw.includes(w)) && tw.every((w) => mw.includes(w) || SKILL_GENERIC.has(w));
+  }
   function searchTerms(wanted) {
     const out = [wanted];
     for (const [rx2, alts] of MULTI_ALIASES) if (rx2.test(wanted.trim())) out.push(...alts);
     out.push(...searchVariants(wanted));
     return [...new Set(out)].slice(0, 5);
   }
-  async function dropWrongPicks(target, before, wanted, term, min) {
-    const items = qa(sel("selectedItem"), target);
-    for (const it of items.slice(before).reverse()) {
-      const t = text(it);
-      if (similarity(wanted, t) >= min || term && similarity(term, t) >= Math.max(min, 0.85)) continue;
-      const del = q('[data-automation-id="DELETE_charm"]', it) ?? q('[aria-label*="remove" i], [aria-label*="delete" i]', it);
-      if (!del) continue;
+  async function removeChip(chip) {
+    const name = text(chip);
+    const gone = () => !chip.isConnected || text(chip) !== name;
+    const del = q('[data-automation-id="DELETE_charm"]', chip) ?? q('[aria-label*="remove" i], [aria-label*="delete" i]', chip);
+    if (del) {
       await humanClick(del);
-      await sleep(150);
+      await sleep(200);
+    }
+    for (const [k, code] of [["Delete", 46], ["Backspace", 8]]) {
+      if (gone()) return true;
+      chip.focus?.();
+      for (const t of ["keydown", "keyup"]) {
+        const e = new KeyboardEvent(t, { key: k, code: k, bubbles: true, cancelable: true });
+        Object.defineProperty(e, "keyCode", { get: () => code });
+        chip.dispatchEvent(e);
+      }
+      await sleep(200);
+    }
+    return gone();
+  }
+  async function keepOnly(target, keep) {
+    for (const chip of qa('[data-automation-id="selectedItem"]', target)) if (text(chip) && !keep(text(chip))) await removeChip(chip);
+  }
+  async function dropWrongPicks(target, had, wanted, term, min, accept) {
+    for (const it of qa('[data-automation-id="selectedItem"]', target).reverse()) {
+      const t = text(it);
+      if (!t || had.includes(t)) continue;
+      if (accept ? accept(wanted, t) : similarity(wanted, t) >= min || term && similarity(term, t) >= Math.max(min, 0.85)) continue;
+      await removeChip(it);
     }
   }
   async function multiselectPick(target, wanted, opts = {}) {
     const min = opts.min ?? 0.6;
-    if (multiselectSelected(target).some((s) => similarity(wanted, s) >= 0.85)) return true;
+    const { accept } = opts;
+    const only = (els, w) => accept ? els.filter((e) => accept(w, text(e))) : els;
+    if (multiselectSelected(target).some((s) => accept ? accept(wanted, s) : similarity(wanted, s) >= 0.85)) return true;
     const input = q(sel("searchBox"), target) ?? q("input", target);
     if (!input) return false;
     const path = opts.path?.length ? opts.path : [wanted];
     const terms = opts.noRetry || opts.path ? [path[0]] : searchTerms(wanted);
-    const before = multiselectSelected(target).length;
+    const had = multiselectSelected(target);
+    const before = had.length;
     for (const term of terms) {
       await humanClick(input);
       if (opts.path) setNativeValue(input, "");
@@ -1099,12 +1200,24 @@
         if (!r?.ok) pressEnter(input);
       }
       await sleep(250);
-      if (!opts.path && !opts.fallbackFirst) await dropWrongPicks(target, before, wanted, term, min);
+      if (!opts.path && !opts.fallbackFirst) await dropWrongPicks(target, had, wanted, term, min, accept);
       for (let depth = 0; depth < 3; depth++) {
-        const options = await settledOptions(depth ? 4e3 : 6e3);
+        let options = await settledOptions(depth ? 4e3 : 6e3, input);
         if (!options.length) break;
+        if (!opts.path && multiselectSelected(target).some((s) => !had.includes(s) && (accept ? accept(wanted, s) : similarity(wanted, s) >= 0.85))) {
+          if (input.value) setNativeValue(input, "");
+          blur(input);
+          return true;
+        }
         const want = opts.path ? path[Math.min(depth, path.length - 1)] : wanted;
-        let match = bestMatch(options, want, min) ?? (term !== wanted ? bestMatch(options, term, Math.max(min, 0.85)) : null);
+        const find = (els) => bestMatch(only(els, want), want, accept ? 0 : min) ?? (term !== wanted ? bestMatch(only(els, wanted), term, Math.max(min, 0.85)) : null);
+        let match = find(options);
+        for (let k = 0; !match && k < 8; k++) {
+          const more = await scrollOptions(input);
+          if (!more) break;
+          options = more;
+          match = find(options);
+        }
         if (!match && opts.fallbackFirst && (!opts.path || depth >= path.length - 1)) match = options[0];
         if (!match) break;
         const picked = text(match);
@@ -1112,10 +1225,21 @@
           blur(input);
           return true;
         }
+        const row = match.closest('[role="option"], li') ?? match;
+        const box = row.querySelector('input[type="checkbox"], input[type="radio"]');
+        const added = () => multiselectSelected(target).some((s) => !had.includes(s));
         await humanClick(match);
         await sleep(250);
-        if (spinning()) await settledOptions(3e3);
-        if (!opts.path && !opts.fallbackFirst) await dropWrongPicks(target, before, picked, "", 0.85);
+        if (box && !added() && !await waitFor(added, 1e3, 60).catch(() => false) && box.isConnected && !ticked(match)) {
+          await humanClick(box);
+          await waitFor(added, 1e3, 60).catch(() => false);
+        }
+        if (spinning()) await settledOptions(3e3, input);
+        if (!opts.path && !opts.fallbackFirst) await dropWrongPicks(target, had, picked, "", 0.85);
+        else if (opts.path && !opts.fallbackFirst && depth < path.length - 1 && added()) {
+          await dropWrongPicks(target, had, wanted, "", min, accept);
+          break;
+        }
         if (multiselectSelected(target).length > before || multiselectSelected(target).some((x) => similarity(picked, x) >= 0.85)) {
           blur(input);
           return true;
@@ -1127,7 +1251,7 @@
     if (input.value) setNativeValue(input, "");
     blur(input);
     await sleep(80);
-    return multiselectSelected(target).length > before || multiselectSelected(target).some((s) => similarity(wanted, s) >= 0.6);
+    return multiselectSelected(target).length > before || multiselectSelected(target).some((s) => accept ? accept(wanted, s) : similarity(wanted, s) >= 0.6);
   }
   function searchVariants(value) {
     const out = [value];
@@ -1170,6 +1294,15 @@
     if (best.checked) return true;
     await humanClick(best);
     await sleep(80);
+    const on = () => best.checked || best.getAttribute("aria-checked") === "true";
+    if (!on()) {
+      best.click();
+      await sleep(80);
+    }
+    if (!on() && best.id) {
+      document.querySelector(`label[for="${CSS.escape(best.id)}"]`)?.click();
+      await sleep(80);
+    }
     return radioValue(target) === optionLabel(best);
   }
   async function setCheckbox(target, checked) {
@@ -1177,9 +1310,18 @@
     if (!box) return false;
     const isOn = () => box.checked || box.getAttribute("aria-checked") === "true";
     if (isOn() === checked) return true;
-    await humanClick(box);
-    await sleep(80);
-    return isOn() === checked;
+    const settled = async () => {
+      for (let i = 0; i < 6 && isOn() !== checked; i++) await sleep(80);
+      if (isOn() !== checked) return false;
+      await sleep(200);
+      return isOn() === checked;
+    };
+    for (const native of [false, true, false]) {
+      if (native) box.click();
+      else await humanClick(box);
+      if (await settled()) return true;
+    }
+    return false;
   }
   async function checkInGroup(target, wanted) {
     const boxes = qa('input[type="checkbox"], [role="checkbox"]', target);
@@ -1369,168 +1511,6 @@
     }
   }
 
-  // src/workday/detect.ts
-  var WORKDAY_HOST_RX = /(^|\.)(myworkdayjobs|myworkdaysite|myworkday|workdayjobs)\.com$/i;
-  function isWorkdayHost(host2 = location.hostname) {
-    return WORKDAY_HOST_RX.test(host2);
-  }
-  function hasWorkdayApp() {
-    return !!document.querySelector("[data-automation-id]");
-  }
-  function tenantHost() {
-    return location.hostname.toLowerCase();
-  }
-  function siteName(path = location.pathname) {
-    const parts = path.split("/").filter(Boolean);
-    const i = /^[a-z]{2}(-[A-Z]{2})?$/.test(parts[0] ?? "") ? 1 : 0;
-    return parts[i] ?? "";
-  }
-  function reqIdFromUrl(path = location.pathname) {
-    const m = path.match(/_([A-Za-z]{0,6}-?\d[\w-]*)(?=\/|$)/);
-    return m ? m[1] : "";
-  }
-  function jobKeyFor(host2, reqId) {
-    return `${host2}|${reqId}`;
-  }
-  function nextButton() {
-    return byAid("next") ?? qa("footer button, [data-automation-id*='footer'] button").find(
-      (b) => isVisible(b) && (NEXT_TEXT_RX.test(text(b)) || SUBMIT_RX.test(text(b)))
-    ) ?? null;
-  }
-  function activeStepName() {
-    const s = byAid("progressActive");
-    if (s) return text(s);
-    const cur = qa('[aria-current="step"]').find(isVisible);
-    return text(cur);
-  }
-  function heading() {
-    const h = byAid("pageHeader") ?? qa("main h2, main h1, h2, h1").find(isVisible) ?? null;
-    return text(h);
-  }
-  var STEP_RX = STEP_PATTERNS;
-  function isSubmitButton(btn) {
-    return !!btn && SUBMIT_RX.test(text(btn) || btn.getAttribute("aria-label") || "");
-  }
-  function classifyStep(name) {
-    for (const [rx2, kind] of STEP_RX) if (rx2.test(name)) return kind;
-    return null;
-  }
-  function authEmailInput() {
-    const byId = q(sel("email"));
-    if (byId && isVisible(byId)) return byId;
-    return qa('input[type="email"], input[autocomplete~="email" i], input[autocomplete="username"], input[name*="email" i], input[id*="email" i], input[aria-label*="email" i]').find((i) => isVisible(i) && i.type !== "password" && i.type !== "hidden") ?? null;
-  }
-  function authPasswordInputs() {
-    return qa('input[type="password"]').filter(isVisible);
-  }
-  function detectPage() {
-    const body = text(document.body).slice(0, 5e3);
-    const next = nextButton();
-    if (SOMETHING_WRONG_RX.test(body) && !qa('[data-automation-id^="formField-"]').some(isVisible)) return "somethingWrong";
-    if (SUBMITTED_RX.test(body) && !next)
-      return "submitted";
-    if (/\/jobTasks\/completed(\/|$)/i.test(location.pathname)) return "submitted";
-    if (anyAid("verifyPassword") || anyAid("createAccountSubmit")) return "createAccount";
-    if (anyAid("signInSubmit") || anyAid("password") && anyAid("email")) return "signIn";
-    if (anyAid("signInWithEmail") && !anyAid("progressActive")) return "signIn";
-    if (!anyAid("progressActive")) {
-      const pws = authPasswordInputs();
-      if (pws.length >= 2) return "createAccount";
-      if (pws.length === 1 && authEmailInput()) return "signIn";
-    }
-    if (!anyAid("password") && !next && qa('button, [role="button"], a').some((b) => isVisible(b) && SIGN_IN_WITH_EMAIL_RX.test(text(b) || b.getAttribute("aria-label") || "")))
-      return "signIn";
-    if (VERIFY_EMAIL_RX.test(body) && !anyAid("password") && !next)
-      return "verifyEmail";
-    if (anyAid("autofillWithResume") || anyAid("applyManually")) return "applyMethod";
-    const PAGES = [
-      ["pageReview", "review"],
-      ["pageSelfId", "selfIdentify"],
-      ["pageVoluntary", "voluntaryDisclosures"],
-      ["pageQuestions", "questions"],
-      ["pageMyExp", "myExperience"],
-      ["pageMyInfo", "myInformation"],
-      ["pageAutofill", "resumeUpload"]
-    ];
-    for (const [key2, kind] of PAGES) if (anyAid(key2)) return kind;
-    const step = activeStepName();
-    if (step) {
-      if (isSubmitButton(next)) return "review";
-      const kind = classifyStep(step);
-      if (kind) return kind;
-    }
-    if (!step && anyAid("fileInput") && (/autofill|upload (your )?(resume|cv)|quick apply|resume\/cv|lebenslauf|curriculum|currículo|cv/i.test(body) || !qa('[data-automation-id^="formField-"]').some(isVisible)))
-      return "resumeUpload";
-    const h = heading();
-    const byHeading = h ? classifyStep(h) : null;
-    if (byHeading && (next || byHeading === "review")) return byHeading;
-    if (anyAid("firstName") || anyAid("address1") || anyAid("phoneNumber")) return "myInformation";
-    if (anyAid("workSection") || anyAid("eduSection") || anyAid("skills")) return "myExperience";
-    if (anyAid("gender") || anyAid("ethnicity") || anyAid("veteran") || anyAid("agreement")) return "voluntaryDisclosures";
-    if (anyAid("disability") || anyAid("selfIdDate")) return "selfIdentify";
-    if (anyAid("questionnaire")) return "questions";
-    if (isSubmitButton(next)) return "review";
-    if (next && qa('[data-automation-id^="formField-"]').some(isVisible)) return "questions";
-    if (anyAid("applyButton") || anyAid("jobDescription")) return "jobPosting";
-    if (anyAid("candidateHome")) return "candidateHome";
-    return "unknown";
-  }
-  function scrapeJob() {
-    const descEl = byAid("jobDescription");
-    if (!descEl) return null;
-    const host2 = tenantHost();
-    let reqId = reqIdFromUrl();
-    const reqText = text(byAid("jobReqId"));
-    if (!reqId && reqText) reqId = (reqText.match(/[A-Za-z]{0,6}-?\d[\w-]*\s*$/)?.[0] ?? reqText).trim();
-    if (!reqId) reqId = location.pathname.split("/").filter(Boolean).pop() ?? "unknown";
-    const title = text(byAid("jobTitle")) || text(q("h2")) || document.title;
-    const locEl = byAid("jobLocation");
-    const description = (descEl.innerText || text(descEl)).slice(0, 2e4);
-    return {
-      key: jobKeyFor(host2, reqId),
-      tenantHost: host2,
-      site: siteName(),
-      reqId,
-      title,
-      location: text(locEl).replace(/^(locations?|standorte?|lieux?|ubicaci[oó]n(es)?|localiza[cç][aã]o|sede|sedi|locaties?|lokalizacj[ae])\s*/iu, ""),
-      description,
-      language: detectLanguage(description) || urlLanguage(location.pathname) || "en",
-      url: location.href.replace(/\/apply.*$/, ""),
-      capturedAt: Date.now()
-    };
-  }
-  function errorMessages() {
-    const out = [];
-    let banner = byAid("errorBanner");
-    if (banner?.getAttribute("data-automation-id") === "errorHeading" && banner.parentElement) banner = banner.parentElement;
-    if (banner) {
-      for (const b of qa("button, a, li", banner)) {
-        const said = b.getAttribute("aria-describedby");
-        const t = text(b) || (said ? text(document.getElementById(said)) : "");
-        if (t && !out.some((o) => o.text === t)) out.push({ text: t, el: b });
-      }
-      if (!out.length && text(banner)) out.push({ text: text(banner), el: banner });
-    }
-    for (const e of qa(sel("errorMessage")).filter(isVisible)) {
-      const t = text(e);
-      if (t && !out.some((o) => o.text === t)) out.push({ text: t, el: e });
-    }
-    return out;
-  }
-  async function postingClosed() {
-    const m = /^\/(?:[a-z]{2}-[A-Z]{2}\/)?([^/]+)\/job\/(.+?)\/?$/.exec(location.pathname.replace(/\/(apply|applyManually|autofillWithResume|useMyLastApplication)(\/.*)?$/i, ""));
-    if (!m || !/\.myworkdayjobs\.com$/i.test(location.hostname)) return null;
-    try {
-      const res = await fetch(`/wday/cxs/${location.hostname.split(".")[0]}/${m[1]}/job/${m[2]}`, { headers: { Accept: "application/json" }, credentials: "same-origin" });
-      if (res.status === 200) return /jobPostingInfo/.test(await res.text()) ? false : null;
-      if (res.status !== 403) return null;
-      const body = await res.json().catch(() => null);
-      return body && String(body.errorCode || "") === "S22" ? true : null;
-    } catch {
-      return null;
-    }
-  }
-
   // src/workday/types.ts
   var DEFAULT_WD_SETTINGS = {
     consentCreateAccountTerms: false,
@@ -1699,265 +1679,6 @@
     return new File([base64ToBytes(doc.base64)], doc.fileName, { type: doc.mime });
   }
 
-  // src/workday/context.ts
-  async function pace(ctx) {
-    await sleep(ctx.settings.fieldDelayMs + Math.floor(Math.random() * 15));
-  }
-  function addFlag(run, f) {
-    if (!run.flags.some((x) => x.label === f.label && x.page === f.page)) run.flags.push(f);
-  }
-  function pickCv(ctx) {
-    if (ctx.docs) {
-      if (ctx.docs.approved || !ctx.settings.requireDocApproval) return docToFile(ctx.docs.cv);
-      throw new NeedsHuman("Approve this job's CV and cover letter in the side panel (Workday tab), then click Resume.");
-    }
-    if (ctx.masterCv && ctx.settings.fallbackToMasterCv) return docToFile(ctx.masterCv);
-    return null;
-  }
-  function pickCoverLetter(ctx) {
-    if (ctx.docs?.coverLetter && (ctx.docs.approved || !ctx.settings.requireDocApproval)) return docToFile(ctx.docs.coverLetter);
-    return null;
-  }
-
-  // src/workday/auth.ts
-  function isLocked(errs) {
-    return LOCKED_RX.test(errs) && !/(might|may|could) be locked|possibly locked/i.test(errs);
-  }
-  var FORGOT_RX = /forgot (your )?password|passwort vergessen|mot de passe oubli|olvid\S* (su |tu )?contraseña|esqueceu (a |sua )?senha|password dimenticata|wachtwoord vergeten|nie pamiętasz hasła/i;
-  async function askHost(msg) {
-    try {
-      return await chrome.runtime.sendMessage(msg) ?? null;
-    } catch {
-      return null;
-    }
-  }
-  async function resetByEmail(ctx, email, why = "This employer already has an account with another password (or it is locked)") {
-    const link = byAid("forgotPassword") ?? buttonByText(FORGOT_RX);
-    if (!link || !email) return 'no "Forgot your password?" link here';
-    ctx.log(`${why} — resetting the password by email`);
-    await humanClick(link);
-    await waitStable(600);
-    const em = byAid("email") ?? qa('input[type="email"]').find(isVisible) ?? null;
-    if (em) {
-      await setText(em, email);
-      await pace(ctx);
-    }
-    const btn = byAid("forgotPasswordSubmit") ?? buttonByText(/^(submit|reset( my)? password|send( reset)?( link| email)?|request( reset)?|continue|next)\b/i);
-    if (!btn) return "the reset form has no submit button";
-    const since = Date.now();
-    await humanClick(btn);
-    await sleep(400);
-    await waitStable(700, 15e3);
-    const r = await askHost({ type: "wd:auth:mailReset", tenantHost: ctx.run.tenantHost, email, since });
-    if (!r?.ok) return r?.reason || "the reset email didn't arrive";
-    ctx.log("Password reset from the emailed link — signing in with it");
-    const back = byAid("signInLink") ?? buttonByText(/^(back to |return to )?sign in$/i);
-    if (back) {
-      await humanClick(back);
-      await waitStable(600);
-    } else {
-      location.reload();
-      await sleep(15e3);
-    }
-    return null;
-  }
-  async function getCreds(host2) {
-    return await chrome.runtime.sendMessage({ type: "wd:cred:get", tenantHost: host2 });
-  }
-  function captchaPresent() {
-    return qa(
-      'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare"], iframe[title*="captcha" i], [data-automation-id*="captcha" i] iframe'
-    ).some(isVisible);
-  }
-  function typedEmail() {
-    const v = ((byAid("email") ?? authEmailInput())?.value || "").trim();
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : "";
-  }
-  function emailFor(ctx, creds) {
-    return creds.cred?.email || ctx.profile.personal.email || creds.master?.email || typedEmail();
-  }
-  async function chooseEmailSignIn() {
-    const btn = byAid("signInWithEmail") ?? buttonByText(SIGN_IN_WITH_EMAIL_RX);
-    if (btn && !byAid("password")) {
-      await humanClick(btn);
-      await waitStable(400);
-      return true;
-    }
-    return false;
-  }
-  function onScreen(key2, label) {
-    const shown = (b) => {
-      const r = b.getBoundingClientRect();
-      const cs = getComputedStyle(b);
-      return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none";
-    };
-    const all = [
-      ...qa(sel(key2)),
-      ...qa('button, [role="button"]').filter((b) => label.test(text(b) || b.getAttribute("aria-label") || ""))
-    ].filter(shown);
-    return all.find((b) => b.closest('[role="dialog"], [aria-modal="true"]')) ?? all[0] ?? null;
-  }
-  async function submit(key2, label) {
-    const btn = byAid(key2) ?? buttonByText(label) ?? onScreen(key2, label);
-    if (!btn) throw new NeedsHuman("Couldn't find the submit button on the sign-in form.");
-    await humanClick(btn);
-    await sleep(400);
-    await waitStable(700, 15e3);
-  }
-  async function handleSignIn(ctx) {
-    await chooseEmailSignIn();
-    if (captchaPresent()) throw new NeedsHuman("Solve the CAPTCHA, then click Resume.");
-    const host2 = ctx.run.tenantHost;
-    const creds = await getCreds(host2);
-    if (creds.blocked) throw new NeedsHuman(creds.blocked);
-    if (creds.reset) {
-      const why = await resetByEmail(ctx, emailFor(ctx, creds));
-      if (why) throw new NeedsHuman(`Couldn't reset the password by email (${why}). Reset it from the sign-in page, then retry the site in Queue Manager → Workday & sign-in.`);
-      return;
-    }
-    const cred = creds.cred ?? (ctx.settings.useMasterPassword ? creds.master : null);
-    if (!cred) {
-      const create = byAid("createAccountLink") ?? buttonByText(CREATE_ACCOUNT_TEXT_RX);
-      if (create && ctx.run.createAttempts < 2) {
-        ctx.log("No saved account for this employer — switching to Create Account");
-        await humanClick(create);
-        await waitStable(500);
-        return;
-      }
-      throw new NeedsHuman("No saved password for this employer. Sign in yourself (it will be remembered if you use Create Account here), then click Resume.");
-    }
-    if (ctx.run.authAttempts >= 5) {
-      throw new NeedsHuman("Sign-in failed twice. Use 'Forgot password' or update the saved password in Workday settings, then click Resume.");
-    }
-    ctx.run.authAttempts++;
-    await ctx.save();
-    const email = byAid("email") ?? authEmailInput();
-    const pw = byAid("password") ?? authPasswordInputs()[0] ?? null;
-    if (!email || !pw) throw new NeedsHuman("Sign-in form fields not found.");
-    await setText(email, cred.email || emailFor(ctx, creds));
-    await pace(ctx);
-    await setText(pw, cred.password);
-    await pace(ctx);
-    await submit("signInSubmit", SIGN_IN_TEXT_RX);
-    const errs = errorMessages().map((e) => e.text).join(" ");
-    const locked = isLocked(errs);
-    if (AUTH_FAILED_RX.test(errs) || locked) {
-      ctx.log(`Sign-in rejected: ${errs}`, "warn");
-      const next = await askHost({ type: "wd:auth:rejected", tenantHost: host2, password: cred.password, locked });
-      if (next?.retry) return;
-      if (next?.reset) {
-        const why = await resetByEmail(ctx, cred.email || emailFor(ctx, creds));
-        if (!why) return;
-        throw new NeedsHuman(`Couldn't reset the password by email (${why}). Reset it from the sign-in page, then retry the site in Queue Manager → Workday & sign-in.`);
-      }
-      if (next?.reason) throw new NeedsHuman(next.reason);
-      if (locked) throw new NeedsHuman("This account is locked. Reset the password from the sign-in page, then click Resume.");
-      if (!creds.cred && ctx.run.createAttempts < 2) {
-        const create = byAid("createAccountLink");
-        if (create) {
-          await humanClick(create);
-          await waitStable(500);
-          return;
-        }
-      }
-      throw new NeedsHuman("Sign-in was rejected. Check the saved password (Workday settings) or use 'Forgot password', then click Resume.");
-    }
-    if (VERIFY_EMAIL_RX.test(errs + " " + text(document.body).slice(0, 3e3)) && !byAid("next")) {
-      const em = cred.email || emailFor(ctx, creds);
-      ctx.log("Workday wants the e-mail verified — looking for its verification email");
-      const r = await askHost({
-        type: "wd:auth:mailVerify",
-        tenantHost: host2,
-        email: em,
-        since: Date.now() - 30 * 6e4,
-        wait: 25e3
-      });
-      if (r?.ok) {
-        ctx.log("Email verified from the link Workday sent — signing in again");
-        ctx.run.authAttempts = Math.max(0, ctx.run.authAttempts - 1);
-        await waitStable(600, 8e3);
-        return;
-      }
-      if (!r?.off && !ctx.run.verifyReset) {
-        ctx.run.verifyReset = true;
-        ctx.run.authAttempts = Math.max(0, ctx.run.authAttempts - 1);
-        await ctx.save();
-        const why = await resetByEmail(ctx, em, `No verification email found${r?.reason ? ` (${r.reason})` : ""}`);
-        if (!why) return;
-        throw new NeedsHuman(
-          `Workday wants you to verify your email, and the password reset by email didn't work either (${why}). Click the link in the email Workday sent, then click Resume.`
-        );
-      }
-      throw new NeedsHuman(
-        `Workday wants you to verify your email${r?.reason ? ` (${r.reason})` : ""}. Click the link in the email it sent — or turn on "Read verification emails" in the side panel — then click Resume.`
-      );
-    }
-    ctx.log("Signed in");
-  }
-  async function handleCreateAccount(ctx) {
-    if (captchaPresent()) throw new NeedsHuman("Solve the CAPTCHA, then click Resume.");
-    const host2 = ctx.run.tenantHost;
-    const creds = await getCreds(host2);
-    if (creds.blocked) throw new NeedsHuman(creds.blocked);
-    if (creds.cred && ctx.run.authAttempts < 2) {
-      const link = byAid("signInLink") ?? buttonByText(SIGN_IN_TEXT_RX);
-      if (link) {
-        ctx.log("Account already saved for this employer — switching to Sign In");
-        await humanClick(link);
-        await waitStable(500);
-        return;
-      }
-    }
-    if (ctx.run.createAttempts >= 2) throw new NeedsHuman("Account creation failed twice. Finish it yourself, then click Resume.");
-    const email = ctx.profile.personal.email || creds.master?.email || typedEmail();
-    if (!email) throw new NeedsHuman('No e-mail to create the account with: open the side panel → Job Queue card → Applications Account, untick "Use profile email", type your e-mail (it saves when you leave the box), then click Resume.');
-    let password;
-    if (ctx.settings.useMasterPassword && creds.master) {
-      password = creds.master.password;
-      await chrome.runtime.sendMessage({ type: "wd:cred:set", tenantHost: host2, email, password });
-    } else {
-      const r = await chrome.runtime.sendMessage({ type: "wd:cred:generate", tenantHost: host2, email });
-      password = r.password;
-    }
-    ctx.run.createAttempts++;
-    await ctx.save();
-    const pws = authPasswordInputs();
-    const emailEl = byAid("email") ?? authEmailInput();
-    const pw = byAid("password") ?? pws[0] ?? null;
-    const verify = byAid("verifyPassword") ?? (pws[1] && pws[1] !== pw ? pws[1] : null);
-    if (!emailEl || !pw) throw new NeedsHuman("Create-account form fields not found.");
-    await setText(emailEl, email);
-    await pace(ctx);
-    await setText(pw, password);
-    await pace(ctx);
-    if (verify) await setText(verify, password);
-    await pace(ctx);
-    const terms = byAid("createAccountCheckbox");
-    if (terms) {
-      if (!ctx.settings.consentCreateAccountTerms) {
-        throw new NeedsHuman("Read and tick the account terms box (or allow it once in Workday settings), then click Resume.", "Create account terms");
-      }
-      if (!await setCheckbox(terms, true)) throw new NeedsHuman("Couldn't tick the account terms box — tick it, then click Resume.");
-    }
-    await submit("createAccountSubmit", CREATE_ACCOUNT_TEXT_RX);
-    const errs = errorMessages().map((e) => e.text).join(" ");
-    if (ACCOUNT_EXISTS_RX.test(errs)) {
-      ctx.log("An account already exists for this email — switching to Sign In", "warn");
-      if (!(ctx.settings.useMasterPassword && creds.master)) {
-        throw new NeedsHuman(
-          "You already have an account with this employer, but its password isn't saved. Sign in (or use 'Forgot password'), then click Resume. Tip: turn on 'one password for all tenants' in settings."
-        );
-      }
-      const link = byAid("signInLink");
-      if (link) await humanClick(link);
-      await waitStable(500);
-      return;
-    }
-    if (/password|passwort|kennwort|mot de passe|contraseña|senha|wachtwoord|hasło|パスワード|密码/iu.test(errs)) throw new NeedsHuman(`Workday rejected the password: ${errs}`);
-    if (errs) throw new NeedsHuman(`Account creation error: ${errs}`);
-    ctx.log("Account created; credentials saved (encrypted) for this employer");
-  }
-
   // src/workday/ohHooks.ts
   var hooks = {};
   function setHooks(h) {
@@ -2015,6 +1736,7 @@
   var CONTACT_RULES = [Q.firstName, Q.lastName, Q.fullName, Q.email, Q.phone, Q.address1, Q.city, Q.postal, Q.country, Q.region, Q.linkedin, Q.github, Q.website];
   var YES_NO_RX = /^\W*(do|does|did|are|is|was|were|will|would|have|has|had|can|could|should)\b(?!.*\b(provide|share|enter|url|link|what|which|profile)\b)/iu;
   var OTHER_PERSON_RX = /(?=.*\b(emergency|next of kin|referees?|references?|referrer|referred|supervisors?|managers?|spouse|guardian)\b)(?=.*\b(name|e-?mail|phone|telephone|mobile|number|contact|address|relationship)\b)(?!.*\bhear\b)/iu;
+  var WORK_CONTACT_RX = /\b(was|were) your (work|office|employee|staff|corporate|company|business)\b|\b(work|corporate|company|business|office) (e-?mail|telephone|phone)\b|\b(employee|staff) (id|number)\b/iu;
   var CONTACT_RX = new RegExp(
     CONTACT_RULES.map((r) => r.source).join("|"),
     "iu"
@@ -2095,8 +1817,12 @@
       return { answer: saved.answer, source: "bank" };
     }
     const asks = YES_NO_RX.test(label);
-    if (!asks && OTHER_PERSON_RX.test(label)) return null;
+    if (!asks && (OTHER_PERSON_RX.test(label) || WORK_CONTACT_RX.test(label))) return null;
     const contact = !asks && CONTACT_RX.test(label);
+    if (kind === "date" && /\b(today'?s|current) date\b|^date (signed|of signature)|^signature date/i.test(label)) {
+      const d = /* @__PURE__ */ new Date();
+      return { answer: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`, source: "rule" };
+    }
     if (hooks.knockout && !contact) {
       let k = null;
       try {
@@ -2158,6 +1884,26 @@ PROFILE: ${JSON.stringify({
     } catch {
       return null;
     }
+  }
+
+  // src/workday/context.ts
+  async function pace(ctx) {
+    await sleep(ctx.settings.fieldDelayMs + Math.floor(Math.random() * 15));
+  }
+  function addFlag(run, f) {
+    if (!run.flags.some((x) => x.label === f.label && x.page === f.page)) run.flags.push(f);
+  }
+  function pickCv(ctx) {
+    if (ctx.docs) {
+      if (ctx.docs.approved || !ctx.settings.requireDocApproval) return docToFile(ctx.docs.cv);
+      throw new NeedsHuman("Approve this job's CV and cover letter in the side panel (Workday tab), then click Resume.");
+    }
+    if (ctx.masterCv && ctx.settings.fallbackToMasterCv) return docToFile(ctx.masterCv);
+    return null;
+  }
+  function pickCoverLetter(ctx) {
+    if (ctx.docs?.coverLetter && (ctx.docs.approved || !ctx.settings.requireDocApproval)) return docToFile(ctx.docs.coverLetter);
+    return null;
   }
 
   // src/workday/steps.ts
@@ -2332,9 +2078,19 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
   }
   async function sourceFallback(ctx, c) {
     const src = ctx.profile.answers.source;
+    const accept = (w, o) => similarity(w, o) >= 0.75 && !foreignBoard(o, ctx.profile.personal.address.country);
+    if (kindOf(c) === "dropdown") {
+      const opts = await optionsOf(c);
+      for (const v of [src, "Job Board", "Online Job Board", "Social Media", "Internet", "Website", "Career Site", "Other"].filter(Boolean)) {
+        const hit = opts.filter((o) => accept(v, o)).sort((a, b) => similarity(v, b) - similarity(v, a))[0];
+        if (hit) return selectDropdown(c, hit, 0.95);
+      }
+      return false;
+    }
     const paths = [
       [["Social Media", src], false],
       [["Social Networking", src], false],
+      [["Social", src], false],
       [["Social Network", src], false],
       [["Job Board", src], false],
       [["Online Job Board", src], false],
@@ -2346,11 +2102,17 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     ];
     if (kindOf(c) === "multiselect") {
       for (const [path, fallbackFirst] of paths) {
-        if (await multiselectPick(c, path[path.length - 1], { path, min: 0.75, fallbackFirst })) return true;
+        if (await multiselectPick(c, path[path.length - 1], { path, min: 0.75, fallbackFirst, accept })) return true;
       }
     }
-    for (const v of ["Job Board", "Online Job Board", "Social Media", "Internet", "Website"]) if (await selectDropdown(c, v, 0.75)) return true;
+    for (const v of ["Job Board", "Company Website", "Career Site", "Careers Website", "Website", "Other"]) if (await multiselectPick(c, v, { min: 0.75, noRetry: true, accept })) return true;
     return false;
+  }
+  function foreignBoard(option, home) {
+    const m = option.match(/\(([^)]+)\)\s*$/);
+    if (!m) return false;
+    const t = m[1].toLowerCase();
+    return !/global|international|worldwide|europe|emea|online|other|linkedin|please|specify|e\.?g/.test(t) && !(home && t.includes(home.toLowerCase()));
   }
   var SPECIALISED_DEGREE_RX = /\b(m\.?\s?p\.?\s?h|public health|m\.?\s?b\.?\s?a|business admin|m\.?\s?f\.?\s?a|b\.?\s?f\.?\s?a|fine arts|m\.?\s?s\.?\s?w|b\.?\s?s\.?\s?w|social work|m\.?\s?ed\b|b\.?\s?ed\b|of education|m\.?\s?p\.?\s?a|public admin|ll\.?\s?[bm]\b|of laws|m\.?\s?arch|b\.?\s?arch|architecture|m\.?\s?d\b|medicine|m\.?\s?p\.?\s?p|public policy|m\.?\s?div|divinity|m\.?\s?h\.?\s?a|health admin|m\.?\s?s\.?\s?n|b\.?\s?s\.?\s?n|nursing|music|m\.?\s?a\.?\s?t\b|teaching|physical therapy|pharm|dental|veterinar|j\.?\s?d\b|juris)/i;
   function degreeLevel(t) {
@@ -2361,10 +2123,29 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (/\bassociate/.test(s)) return "associate";
     return "";
   }
+  function degreeCode(degree) {
+    const x = String(degree || "");
+    if (/\bph\.?\s?d\b|doctor of philosophy/i.test(x)) return "PhD";
+    if (/\bm\.?b\.?a\b|master.{0,8}business administration/i.test(x)) return "MBA";
+    const science = /\b(?:m\.?sc|b\.?sc|m\.s\.|b\.s\.|ms|bs)\b|\b(?:master|bachelor)'?s? of science\b/i.test(x);
+    const arts = /\b(?:m\.?a|b\.?a)\b|\b(?:master|bachelor)'?s? of arts\b/i.test(x);
+    const master = /\bm\.?sc\b|\bm\.?[as]\b|master/i.test(x);
+    const bachelor = /\bb\.?sc\b|\bb\.?[as]\b|bachelor/i.test(x);
+    if (science === arts || master === bachelor) return "";
+    return (master ? "M" : "B") + (science ? "S" : "A");
+  }
   function pickDegreeOption(options, wanted) {
     const w = String(wanted || "").trim();
     const lvl = degreeLevel(w);
     const generic = /^(master'?s?|masters|bachelor'?s?|bachelors|doctorate|ph\.?\s?d|associate'?s?)(\s+degree)?$/i.test(w) || /^(m\.?\s?sc?|b\.?\s?sc?|m\.?\s?a|b\.?\s?a|m\.?\s?eng|b\.?\s?eng)\.?$/i.test(w);
+    if (["BA", "BS", "MA", "MS"].filter((x) => options.includes(x)).length >= 2) {
+      const code = degreeCode(w);
+      return code && options.includes(code) ? code : "";
+    }
+    if (!generic && !options.some((o) => norm(o) === norm(w))) {
+      const short = degreeCode(w);
+      if (/^[MB][AS]$/.test(short)) return pickDegreeOption(options, short === "MS" ? "MSc" : short === "BS" ? "BSc" : short);
+    }
     if (!lvl || !generic) return null;
     const arts = /^(m|b)\.?\s?a\.?$/i.test(w);
     let best = null;
@@ -2392,7 +2173,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       const want = ctx.profile.answers.source;
       if (!readValue(c) && want) {
         await pace(ctx);
-        const ok = await multiselectPick(c, want) || await selectDropdown(c, want) || await sourceFallback(ctx, c);
+        const ok = await multiselectPick(c, want, { accept: (w, o) => similarity(w, o) >= 0.6 && !foreignBoard(o, me.address.country) }) || await sourceFallback(ctx, c);
         if (ok) ctx.log(`How did you hear → ${readValue(c) || want}`);
         else if (isRequired(c)) ctx.flag(labelOf(c) || "How did you hear about us", `No option like "${want}"`);
       }
@@ -2425,6 +2206,11 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     }
     await fill(ctx, "address1", me.address.line1);
     await fill(ctx, "address2", me.address.line2);
+    for (const box of qa('[data-automation-id^="formField-"]').filter((c) => isVisible(c) && /address line [23]/i.test(labelOf(c)))) {
+      if (/line 2/i.test(labelOf(box)) && me.address.line2) continue;
+      handled.add(box);
+      if (me.address.line1 && norm(readValue(box)) === norm(me.address.line1)) await setText(box, "");
+    }
     await fill(ctx, "city", me.address.city);
     await fill(ctx, "region", me.address.region || countyFor(me.address.city, me.address.country));
     await fill(ctx, "postal", me.address.postalCode);
@@ -2440,7 +2226,17 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         if (!ok) ctx.flag("Country Phone Code", `No option like "${want}"`);
       }
     }
-    await fill(ctx, "phoneNumber", nationalNumber(me.phone.number, me.phone.countryCode));
+    const national = nationalNumber(me.phone.number, me.phone.countryCode);
+    const pn = field("phoneNumber");
+    const refused = !!pn && qa(sel("errorMessage"), containerOf(pn)).some(isVisible);
+    if (pn && refused && national && !/^(\+?1|)$/.test(me.phone.countryCode)) {
+      handled.add(containerOf(pn));
+      const other = readValue(containerOf(pn)) === national ? "0" + national : national;
+      ctx.log("Workday refused the phone number — entering it the other way");
+      await setText(pn, other);
+    } else await fill(ctx, "phoneNumber", national);
+    const ext = field("phoneExt");
+    if (ext) handled.add(containerOf(ext));
     const email = field("email");
     if (email && !readValue(containerOf(email))) await fill(ctx, "email", me.email);
   }
@@ -2493,7 +2289,14 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       const c = containerOf(school);
       handled.add(c);
       await pace(ctx);
-      let ok = await writeValue(c, e.school);
+      const forms = [e.school, e.school.replace(/[,\s]+(?:london|dublin|paris|berlin|new york|cambridge|oxford|uk|ireland|usa)$/i, ""), e.school.replace(/^the\s+/i, "")].filter(
+        (x, i, a) => x && x.length > 3 && a.indexOf(x) === i
+      );
+      const mine = (o) => forms.some((s) => similarity(s, o) >= 0.75 || o.toLowerCase().includes(s.toLowerCase()));
+      const multi = kindOf(c) === "multiselect";
+      if (multi) await keepOnly(c, mine);
+      let ok = false;
+      for (const s of forms) if (ok = multi ? await multiselectPick(c, s, { accept: (_w, o) => mine(o) }) : await writeValue(c, s)) break;
       if (!ok && (kindOf(c) === "multiselect" || kindOf(c) === "dropdown")) {
         for (const other of ["Other", "Andere", "Sonstige", "Autre", "Otro", "Outro", "Altro", "Overig", "Inne"]) {
           ok = kindOf(c) === "multiselect" ? await multiselectPick(c, other, { min: 0.8 }) : await selectDropdown(c, other, 0.8);
@@ -2506,7 +2309,12 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     const degEl = field("degreeF", block);
     if (degEl && degree && kindOf(containerOf(degEl)) === "dropdown") {
       const pick2 = pickDegreeOption(await optionsOf(containerOf(degEl)).catch(() => []), degree);
-      if (pick2) degree = pick2;
+      if (pick2 === "") {
+        handled.add(containerOf(degEl));
+        if (isRequired(containerOf(degEl))) ctx.flag(`Degree: ${degree}`, "Not in this employer's list");
+        else ctx.log(`Degree "${degree}" is not in this form's list — left for you`, "warn");
+        degree = "";
+      } else if (pick2) degree = pick2;
     }
     await fill(ctx, "degreeF", degree, block);
     const fos = field("fieldF", block);
@@ -2514,7 +2322,21 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       const c = containerOf(fos);
       handled.add(c);
       await pace(ctx);
-      const ok = await writeValue(c, e.field);
+      const forms = [e.field];
+      if (/artificial intelligence|machine learning|data science|software engineering|computing|informatics|cyber ?security|computer science/i.test(e.field)) {
+        const lang = (location.pathname.match(/^\/([a-z]{2})-[A-Z]{2}\//) || [])[1] || "en";
+        const local = { de: "Informatik", fr: "Informatique", es: "Informática", pt: "Ciência da Computação", it: "Informatica", nl: "Informatica" }[lang];
+        forms.push(...local ? [local] : [], "Computer Science", "Computer and Information Science", "Computer Science and Engineering");
+      }
+      const exact = (o) => forms.some((x) => norm(x) === norm(o) || skillFits(x, o));
+      const kind = kindOf(c);
+      if (kind === "multiselect") await keepOnly(c, exact);
+      const listed = kind === "dropdown" ? await optionsOf(c) : [];
+      let ok = false;
+      for (const x of forms) {
+        const hit = listed.find((o) => norm(o) === norm(x) || skillFits(x, o));
+        if (kind === "dropdown" ? hit && (ok = await selectDropdown(c, hit, 0.95)) : ok = kind === "multiselect" ? await multiselectPick(c, x, { accept: (_w, o) => exact(o), noRetry: x !== e.field }) : await writeValue(c, x)) break;
+      }
       if (!ok) ctx.log(`Field of study "${e.field}" not in this form's list — left for you`, "warn");
     }
     await fill(ctx, "gpaF", e.gpa, block);
@@ -2529,8 +2351,22 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       await setDate(end, e.end);
     }
   }
+  function uploadInputs() {
+    const own = qa(sel("fileInput"));
+    const rest = qa('input[type="file"]').filter((i) => {
+      if (own.includes(i)) return false;
+      if (isVisible(i)) return true;
+      const box = i.parentElement?.closest("[data-automation-id]");
+      return !!box && isVisible(box) && /file|upload|attach|resume|document|drop|formField/i.test(box.getAttribute("data-automation-id") || "");
+    });
+    return [...own, ...rest];
+  }
+  function isUploaded(file, root2 = document) {
+    const n = file.name.toLowerCase();
+    return uploadedFileNames(root2).some((x) => x.toLowerCase().includes(n));
+  }
   async function uploadDocuments(ctx) {
-    const inputs = qa(sel("fileInput") + ', input[type="file"]');
+    const inputs = uploadInputs();
     if (!inputs.length) return;
     const cv = pickCv(ctx);
     const cl = pickCoverLetter(ctx);
@@ -2543,13 +2379,14 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       const names = uploadedFileNames(root2);
       if ((hooks.keepExisting?.() || hooks.advance && !hooks.advance()) && names.length) {
         handled.add(containerOf(cvInput));
-      } else if (!names.some((n) => n.includes(cv.name.slice(0, 12)))) {
+      } else if (!isUploaded(cv, root2)) {
         for (const del of qa(sel("fileDelete"), root2).filter(isVisible)) {
           await humanClick(del);
           await sleep(300);
         }
         ctx.log(`Uploading CV: ${cv.name}`);
-        if (!await uploadFile(cvInput, cv)) ctx.flag("Resume/CV", "Upload didn't confirm");
+        const live = cvInput.isConnected ? cvInput : await waitFor(() => uploadInputs().find((i) => !otherDoc(i) && !/cover|anschreiben|lettre de motivation|carta de presentaci/i.test(labelFor(i))), 6e3, 200).catch(() => cvInput);
+        if (!await uploadFile(live, cv)) ctx.flag("Resume/CV", "Upload didn't confirm");
         await waitStable(400, 1e4);
       }
       handled.add(containerOf(cvInput));
@@ -2557,13 +2394,35 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       ctx.flag("Resume/CV", "No CV available — attach one in the side panel or set a master CV");
     }
     if (cl) {
-      const target = clInput ?? (cvInput?.multiple ? cvInput : null);
-      if (target && !uploadedFileNames().some((n) => n.includes(cl.name.slice(0, 12)))) {
+      let target = clInput ?? (cvInput?.multiple ? cvInput : null);
+      if (target && !target.isConnected) target = uploadInputs().find((i) => clInput ? /cover|anschreiben|lettre de motivation|carta de presentaci/i.test(labelFor(i)) : i.multiple) ?? null;
+      if (target && !isUploaded(cl)) {
         ctx.log(`Uploading cover letter: ${cl.name}`);
         await uploadFile(target, cl);
         await waitStable(400, 1e4);
       }
     }
+  }
+  function skillLimit(t) {
+    const m = /\b(?:up to|maximum(?: of)?|max\.?|no more than|at most)\s+(\d{1,2})\b[^.]{0,40}\bskills?\b/i.exec(t);
+    return m ? Number(m[1]) : 0;
+  }
+  async function addSkills(c, skills, max, wait = async () => {
+  }) {
+    const cap = Math.min(max, skillLimit(text(c.closest('[role="group"], section, fieldset') ?? c)) || max);
+    await keepOnly(c, (x) => skills.some((s) => skillFits(s, x)) || !skills.some((s) => similarity(s, x) >= 0.6));
+    const list = skills.slice(0, Math.max(cap, 10));
+    let added = 0;
+    for (const s of list) {
+      if (multiselectSelected(c).length >= cap) break;
+      const key2 = location.pathname + "|" + s.toLowerCase();
+      if (skillsTried.has(key2)) continue;
+      skillsTried.add(key2);
+      if (multiselectSelected(c).some((x) => skillFits(s, x))) continue;
+      await wait();
+      if (await multiselectPick(c, s, { min: 0.75, accept: (w, x) => skillFits(w, x) || skillFits(s, x) })) added++;
+    }
+    return added;
   }
   async function verifyBlocks(ctx, sectionEl, anchor, items, fillFn) {
     for (let pass = 0; pass < 2; pass++) {
@@ -2583,7 +2442,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
   async function myExperience(ctx) {
     await hooks.beforeExperience?.();
     const p = ctx.profile;
-    const work = section("workSection", /work experience|employment history|berufserfahrung|expérience professionnelle|experiencia (laboral|profesional)|experiência profissional|esperienza (lavorativa|professionale)|werkervaring|doświadczenie zawodowe|職歴|工作经历/iu);
+    const work = section("workSection", /work experience|(?:work|job|career|employment) history|professional experience|berufserfahrung|expérience professionnelle|experiencia (laboral|profesional)|experiência profissional|esperienza (lavorativa|professionale)|werkervaring|doświadczenie zawodowe|職歴|工作经历/iu);
     const roles = rolesWithDates(p.work);
     if (roles.length < p.work.length) ctx.log(`Work experience: ${p.work.length - roles.length} role(s) without dates left out (Workday requires From / To)`);
     if (work && roles.length) {
@@ -2636,18 +2495,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (skillsEl) {
       const c = containerOf(skillsEl);
       handled.add(c);
-      const max = Math.min(10, ctx.settings.maxSkills || 10);
-      const list = (ctx.docs?.tailored?.skills ?? p.skills).slice(0, max);
-      let added = 0;
-      for (const s of list) {
-        if (multiselectSelected(c).length >= max) break;
-        const key2 = location.pathname + "|" + s.toLowerCase();
-        if (skillsTried.has(key2)) continue;
-        skillsTried.add(key2);
-        if (multiselectSelected(c).some((x) => similarity(x, s) >= 0.85)) continue;
-        await pace(ctx);
-        if (await multiselectPick(c, s, { min: 0.75 })) added++;
-      }
+      const added = await addSkills(c, ctx.docs?.tailored?.skills ?? p.skills, Math.min(10, ctx.settings.maxSkills || 10), () => pace(ctx));
       ctx.log(`Skills: ${added} added`);
     }
     await uploadDocuments(ctx);
@@ -2655,8 +2503,17 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     const sites = [field("linkedin") ? "" : li, p.personal.github, p.personal.website].filter(Boolean);
     const web = section("webSection", /^(websites?|webseiten?|sites? web|sitios web|sites|siti web|websites?|strony)/iu);
     if (web && sites.length) {
-      const bs = await ensureBlockCount(ctx, web, "urlF", sites.length);
-      for (let i = 0; i < Math.min(bs.length, sites.length); i++) await fill(ctx, "urlF", sites[i], bs[i]);
+      const put = async () => {
+        const bs = await ensureBlockCount(ctx, web, "urlF", sites.length);
+        for (let i = 0; i < Math.min(bs.length, sites.length); i++) await fill(ctx, "urlF", sites[i], bs[i]);
+      };
+      await put();
+      await sleep(400);
+      if ([text(web), ...qa(sel("errorBanner") + "," + sel("errorMessage")).filter(isVisible).map(text)].some((t) => /duplicate (?:website|url)/i.test(t))) {
+        ctx.log("Workday counted a website twice — adding them again", "warn");
+        await ensureBlockCount(ctx, web, "urlF", 0);
+        await put();
+      }
     }
     await fill(ctx, "linkedin", li);
   }
@@ -2676,6 +2533,16 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     }
     await waitStable(1200, 3e4);
   }
+  function closestOption(wanted, options) {
+    const STOP = /^(?:or|and|of|the|a|an|american|background|any|other|origin|descent|ireland|irish|uk|us|usa|not|no|non|i|am|do)$/;
+    const words = (t) => t.toLowerCase().match(new RegExp("\\p{L}+", "gu")) ?? [];
+    const want = words(wanted).filter((w) => !STOP.test(w));
+    const scored = options.filter((o) => !DECLINE_RX2.test(o)).map((o) => {
+      const n = want.filter((w) => words(o).includes(w)).length;
+      return { o, n: n && /\bother\b/i.test(o) ? n - 0.5 : n };
+    }).filter((x) => x.n > 0).sort((a, b) => b.n - a.n);
+    return !scored[0] || scored[1]?.n === scored[0].n ? "" : scored[0].o;
+  }
   async function eeo(ctx, key2, pref, label) {
     const el = field(key2);
     if (!el) return;
@@ -2692,6 +2559,10 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       }
     } else {
       ok = await writeValue(c, wanted);
+    }
+    if (!ok && wanted !== "decline") {
+      const best = closestOption(wanted, await optionsOf(c));
+      if (best) ok = await writeValue(c, best).catch(() => false);
     }
     if (!ok && isRequired(c)) ctx.flag(label, `Couldn't pick "${wanted === "decline" ? "decline to answer" : wanted}"`);
   }
@@ -2864,6 +2735,441 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     handled = /* @__PURE__ */ new WeakSet();
   }
 
+  // src/workday/detect.ts
+  var WORKDAY_HOST_RX = /(^|\.)(myworkdayjobs|myworkdaysite|myworkday|workdayjobs)\.com$/i;
+  function isWorkdayHost(host2 = location.hostname) {
+    return WORKDAY_HOST_RX.test(host2);
+  }
+  function hasWorkdayApp() {
+    return !!document.querySelector("[data-automation-id]");
+  }
+  function tenantHost() {
+    return location.hostname.toLowerCase();
+  }
+  function siteName(path = location.pathname) {
+    const parts = path.split("/").filter(Boolean);
+    const i = /^[a-z]{2}(-[A-Z]{2})?$/.test(parts[0] ?? "") ? 1 : 0;
+    return parts[i] ?? "";
+  }
+  function reqIdFromUrl(path = location.pathname) {
+    const m = path.match(/_([A-Za-z]{0,6}-?\d[\w-]*)(?=\/|$)/);
+    return m ? m[1] : "";
+  }
+  function jobKeyFor(host2, reqId) {
+    return `${host2}|${reqId}`;
+  }
+  function nextButton() {
+    return byAid("next") ?? qa("footer button, [data-automation-id*='footer'] button").find(
+      (b) => isVisible(b) && (NEXT_TEXT_RX.test(text(b)) || SUBMIT_RX.test(text(b)))
+    ) ?? null;
+  }
+  function activeStepName() {
+    const s = byAid("progressActive");
+    if (s) return text(s);
+    const cur = qa('[aria-current="step"]').find(isVisible);
+    return text(cur);
+  }
+  function heading() {
+    const h = byAid("pageHeader") ?? qa("main h2, main h1, h2, h1").find(isVisible) ?? null;
+    return text(h);
+  }
+  var STEP_RX = STEP_PATTERNS;
+  function isSubmitButton(btn) {
+    return !!btn && SUBMIT_RX.test(text(btn) || btn.getAttribute("aria-label") || "");
+  }
+  function classifyStep(name) {
+    for (const [rx2, kind] of STEP_RX) if (rx2.test(name)) return kind;
+    return null;
+  }
+  function authEmailInput() {
+    const byId = q(sel("email"));
+    if (byId && isVisible(byId)) return byId;
+    return qa('input[type="email"], input[autocomplete~="email" i], input[autocomplete="username"], input[name*="email" i], input[id*="email" i], input[aria-label*="email" i]').find((i) => isVisible(i) && i.type !== "password" && i.type !== "hidden") ?? null;
+  }
+  function authPasswordInputs() {
+    return qa('input[type="password"]').filter(isVisible);
+  }
+  function detectPage() {
+    const body = text(document.body).slice(0, 5e3);
+    const next = nextButton();
+    if (SOMETHING_WRONG_RX.test(body) && !qa('[data-automation-id^="formField-"]').some(isVisible)) return "somethingWrong";
+    if (SUBMITTED_RX.test(body) && !next)
+      return "submitted";
+    if (/\/jobTasks\/completed(\/|$)/i.test(location.pathname)) return "submitted";
+    if (anyAid("verifyPassword") || anyAid("createAccountSubmit")) return "createAccount";
+    if (anyAid("signInSubmit") || anyAid("password") && anyAid("email")) return "signIn";
+    if (anyAid("signInWithEmail") && !anyAid("progressActive")) return "signIn";
+    if (!anyAid("progressActive")) {
+      const pws = authPasswordInputs();
+      if (pws.length >= 2) return "createAccount";
+      if (pws.length === 1 && authEmailInput()) return "signIn";
+    }
+    if (!anyAid("password") && !next && qa('button, [role="button"], a').some((b) => isVisible(b) && SIGN_IN_WITH_EMAIL_RX.test(text(b) || b.getAttribute("aria-label") || "")))
+      return "signIn";
+    if (VERIFY_EMAIL_RX.test(body) && !anyAid("password") && !next)
+      return "verifyEmail";
+    if (anyAid("autofillWithResume") || anyAid("applyManually")) return "applyMethod";
+    const PAGES = [
+      ["pageReview", "review"],
+      ["pageSelfId", "selfIdentify"],
+      ["pageVoluntary", "voluntaryDisclosures"],
+      ["pageQuestions", "questions"],
+      ["pageMyExp", "myExperience"],
+      ["pageMyInfo", "myInformation"],
+      ["pageAutofill", "resumeUpload"]
+    ];
+    for (const [key2, kind] of PAGES) if (anyAid(key2)) return kind;
+    const step = activeStepName();
+    if (step) {
+      if (isSubmitButton(next)) return "review";
+      const kind = classifyStep(step);
+      if (kind) return kind;
+    }
+    if (!step && anyAid("fileInput") && (/autofill|upload (your )?(resume|cv)|quick apply|resume\/cv|lebenslauf|curriculum|currículo|cv/i.test(body) || !qa('[data-automation-id^="formField-"]').some(isVisible)))
+      return "resumeUpload";
+    const h = heading();
+    const byHeading = h ? classifyStep(h) : null;
+    if (byHeading && (next || byHeading === "review")) return byHeading;
+    if (anyAid("firstName") || anyAid("address1") || anyAid("phoneNumber")) return "myInformation";
+    if (anyAid("workSection") || anyAid("eduSection") || anyAid("skills")) return "myExperience";
+    if (anyAid("gender") || anyAid("ethnicity") || anyAid("veteran") || anyAid("agreement")) return "voluntaryDisclosures";
+    if (anyAid("disability") || anyAid("selfIdDate")) return "selfIdentify";
+    if (anyAid("questionnaire")) return "questions";
+    if (isSubmitButton(next)) return "review";
+    if (next && qa('[data-automation-id^="formField-"]').some(isVisible)) return "questions";
+    if (anyAid("applyButton") || anyAid("jobDescription")) return "jobPosting";
+    if (anyAid("candidateHome")) return "candidateHome";
+    if (step && /create account|sign ?in|log ?in|anmeld|konto erstellen|connexion|iniciar sesi[oó]n/i.test(step)) return "signIn";
+    return "unknown";
+  }
+  function scrapeJob() {
+    const descEl = byAid("jobDescription");
+    if (!descEl) return null;
+    const host2 = tenantHost();
+    let reqId = reqIdFromUrl();
+    const reqText = text(byAid("jobReqId"));
+    if (!reqId && reqText) reqId = (reqText.match(/[A-Za-z]{0,6}-?\d[\w-]*\s*$/)?.[0] ?? reqText).trim();
+    if (!reqId) reqId = location.pathname.split("/").filter(Boolean).pop() ?? "unknown";
+    const title = text(byAid("jobTitle")) || text(q("h2")) || document.title;
+    const locEl = byAid("jobLocation");
+    const description = (descEl.innerText || text(descEl)).slice(0, 2e4);
+    return {
+      key: jobKeyFor(host2, reqId),
+      tenantHost: host2,
+      site: siteName(),
+      reqId,
+      title,
+      location: text(locEl).replace(/^(locations?|standorte?|lieux?|ubicaci[oó]n(es)?|localiza[cç][aã]o|sede|sedi|locaties?|lokalizacj[ae])\s*/iu, ""),
+      description,
+      language: detectLanguage(description) || urlLanguage(location.pathname) || "en",
+      url: location.href.replace(/\/apply.*$/, ""),
+      capturedAt: Date.now()
+    };
+  }
+  function errorMessages() {
+    const out = [];
+    let banner = byAid("errorBanner");
+    if (banner?.getAttribute("data-automation-id") === "errorHeading" && banner.parentElement) banner = banner.parentElement;
+    if (banner) {
+      for (const b of qa("button, a, li", banner)) {
+        const said = b.getAttribute("aria-describedby");
+        const t = text(b) || (said ? text(document.getElementById(said)) : "");
+        if (t && !out.some((o) => o.text === t)) out.push({ text: t, el: b });
+      }
+      if (!out.length && text(banner)) out.push({ text: text(banner), el: banner });
+    }
+    for (const e of qa(sel("errorMessage")).filter(isVisible)) {
+      const t = text(e);
+      if (t && !out.some((o) => o.text === t)) out.push({ text: t, el: e });
+    }
+    return out;
+  }
+  async function postingClosed() {
+    const m = /^\/(?:[a-z]{2}-[A-Z]{2}\/)?([^/]+)\/job\/(.+?)\/?$/.exec(location.pathname.replace(/\/(apply|applyManually|autofillWithResume|useMyLastApplication)(\/.*)?$/i, ""));
+    if (!m || !/\.myworkdayjobs\.com$/i.test(location.hostname)) return null;
+    try {
+      const res = await fetch(`/wday/cxs/${location.hostname.split(".")[0]}/${m[1]}/job/${m[2]}`, { headers: { Accept: "application/json" }, credentials: "same-origin" });
+      if (res.status === 200) return /jobPostingInfo/.test(await res.text()) ? false : null;
+      if (res.status !== 403) return null;
+      const body = await res.json().catch(() => null);
+      return body && String(body.errorCode || "") === "S22" ? true : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // src/workday/auth.ts
+  function isLocked(errs) {
+    return LOCKED_RX.test(errs) && !/(might|may|could) be locked|possibly locked/i.test(errs);
+  }
+  var FORGOT_RX = /forgot (your )?password|passwort vergessen|mot de passe oubli|olvid\S* (su |tu )?contraseña|esqueceu (a |sua )?senha|password dimenticata|wachtwoord vergeten|nie pamiętasz hasła/i;
+  var EXPIRED_RX = /password (?:has |is )?expired|(?:must|need to|required to|have to) (?:change|reset|update) your password|password (?:change|reset) (?:is )?required|passwort (?:ist )?abgelaufen|mot de passe a expiré|contraseña ha (?:caducado|expirado)/iu;
+  async function askHost(msg) {
+    try {
+      return await chrome.runtime.sendMessage(msg) ?? null;
+    } catch {
+      return null;
+    }
+  }
+  async function resetByEmail(ctx, email, why = "This employer already has an account with another password (or it is locked)") {
+    const link = byAid("forgotPassword") ?? buttonByText(FORGOT_RX);
+    if (!link || !email) return 'no "Forgot your password?" link here';
+    ctx.log(`${why} — resetting the password by email`);
+    await humanClick(link);
+    await waitStable(600);
+    const em = byAid("email") ?? qa('input[type="email"]').find(isVisible) ?? null;
+    if (em) {
+      await setText(em, email);
+      await pace(ctx);
+    }
+    const btn = byAid("forgotPasswordSubmit") ?? buttonByText(/^(submit|reset( my)? password|send( reset)?( link| email)?|request( reset)?|continue|next)\b/i);
+    if (!btn) return "the reset form has no submit button";
+    const since = Date.now();
+    await humanClick(btn);
+    await sleep(400);
+    await waitStable(700, 15e3);
+    const r = await askHost({ type: "wd:auth:mailReset", tenantHost: ctx.run.tenantHost, email, since });
+    if (!r?.ok) return r?.reason || "the reset email didn't arrive";
+    ctx.log("Password reset from the emailed link — signing in with it");
+    const back = byAid("signInLink") ?? buttonByText(/^(back to |return to )?sign in$/i);
+    if (back) {
+      await humanClick(back);
+      await waitStable(600);
+    } else {
+      location.reload();
+      await sleep(15e3);
+    }
+    return null;
+  }
+  async function getCreds(host2) {
+    return await chrome.runtime.sendMessage({ type: "wd:cred:get", tenantHost: host2 });
+  }
+  function captchaPresent() {
+    return qa(
+      'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare"], iframe[title*="captcha" i], [data-automation-id*="captcha" i] iframe'
+    ).some(isVisible);
+  }
+  function typedEmail() {
+    const v = ((byAid("email") ?? authEmailInput())?.value || "").trim();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : "";
+  }
+  function emailFor(ctx, creds) {
+    return creds.cred?.email || ctx.profile.personal.email || creds.master?.email || typedEmail();
+  }
+  async function chooseEmailSignIn() {
+    const btn = byAid("signInWithEmail") ?? buttonByText(SIGN_IN_WITH_EMAIL_RX);
+    if (btn && !byAid("password")) {
+      await humanClick(btn);
+      await waitStable(400);
+      return true;
+    }
+    return false;
+  }
+  function onScreen(key2, label) {
+    const shown = (b) => {
+      const r = b.getBoundingClientRect();
+      const cs = getComputedStyle(b);
+      return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none";
+    };
+    const all = [
+      ...qa(sel(key2)),
+      ...qa('button, [role="button"]').filter((b) => label.test(text(b) || b.getAttribute("aria-label") || ""))
+    ].filter(shown);
+    return all.find((b) => b.closest('[role="dialog"], [aria-modal="true"]')) ?? all[0] ?? null;
+  }
+  async function submit(key2, label) {
+    const btn = byAid(key2) ?? buttonByText(label) ?? onScreen(key2, label);
+    if (!btn) throw new NeedsHuman("Couldn't find the submit button on the sign-in form.");
+    const said = () => errorMessages().map((e) => e.text).join(" ");
+    const before = said();
+    const pw = byAid("password") ?? authPasswordInputs()[0] ?? null;
+    await humanClick(btn);
+    await sleep(400);
+    await waitFor(() => !pw || !pw.isConnected || !isVisible(pw) || !!said() && said() !== before, 12e3, 150).catch(() => null);
+    await waitStable(700, 15e3);
+  }
+  function passwordLacks(p) {
+    return [p.length < 8 && "8 characters", !/[a-z]/.test(p) && "a small letter", !/[A-Z]/.test(p) && "a capital letter", !/\d/.test(p) && "a number", !/[^A-Za-z0-9]/.test(p) && "a symbol"].filter(Boolean).join(", ");
+  }
+  async function accountBoxes() {
+    const there = () => !!(byAid("signInWithEmail") || buttonByText(SIGN_IN_WITH_EMAIL_RX) || authPasswordInputs().length || captchaPresent());
+    if (there()) return true;
+    return !!await waitFor(there, 1e4, 150).catch(() => false);
+  }
+  async function handleSignIn(ctx) {
+    await chooseEmailSignIn();
+    if (captchaPresent()) throw new NeedsHuman("Solve the CAPTCHA, then click Resume.");
+    const host2 = ctx.run.tenantHost;
+    const creds = await getCreds(host2);
+    if (creds.blocked) throw new NeedsHuman(creds.blocked);
+    if (creds.reset) {
+      const why = await resetByEmail(ctx, emailFor(ctx, creds));
+      if (why) throw new NeedsHuman(`Couldn't reset the password by email (${why}). Reset it from the sign-in page, then retry the site in Queue Manager → Workday & sign-in.`);
+      return;
+    }
+    const cred = creds.cred ?? (ctx.settings.useMasterPassword ? creds.master : null);
+    if (!cred) {
+      const create = byAid("createAccountLink") ?? buttonByText(CREATE_ACCOUNT_TEXT_RX);
+      if (create && ctx.run.createAttempts < 2) {
+        ctx.log("No saved account for this employer — switching to Create Account");
+        await humanClick(create);
+        await waitStable(500);
+        return;
+      }
+      throw new NeedsHuman("No saved password for this employer. Sign in yourself (it will be remembered if you use Create Account here), then click Resume.");
+    }
+    if (ctx.run.authAttempts >= 5) {
+      throw new NeedsHuman("Sign-in failed twice. Use 'Forgot password' or update the saved password in Workday settings, then click Resume.");
+    }
+    ctx.run.authAttempts++;
+    await ctx.save();
+    const email = byAid("email") ?? authEmailInput();
+    const pw = byAid("password") ?? authPasswordInputs()[0] ?? null;
+    if (!email || !pw) throw new NeedsHuman("Sign-in form fields not found.");
+    await setText(email, cred.email || emailFor(ctx, creds));
+    await pace(ctx);
+    await setText(pw, cred.password);
+    await pace(ctx);
+    await submit("signInSubmit", SIGN_IN_TEXT_RX);
+    const errs = errorMessages().map((e) => e.text).join(" ");
+    const locked = isLocked(errs);
+    if (AUTH_FAILED_RX.test(errs) || locked) {
+      ctx.log(`Sign-in rejected: ${errs}`, "warn");
+      const next = await askHost({ type: "wd:auth:rejected", tenantHost: host2, password: cred.password, locked });
+      if (next?.retry) return;
+      if (!locked && !ctx.run.recreate && ctx.run.createAttempts === 0) {
+        const create = byAid("createAccountLink") ?? buttonByText(CREATE_ACCOUNT_TEXT_RX);
+        if (create) {
+          ctx.run.recreate = true;
+          await ctx.save();
+          ctx.log("Sign-in refused — checking whether there is an account here yet (Create Account)");
+          await humanClick(create);
+          await waitStable(500);
+          return;
+        }
+      }
+      if (next?.reset) {
+        const why = await resetByEmail(ctx, cred.email || emailFor(ctx, creds));
+        if (!why) return;
+        throw new NeedsHuman(`Couldn't reset the password by email (${why}). Reset it from the sign-in page, then retry the site in Queue Manager → Workday & sign-in.`);
+      }
+      if (next?.reason) throw new NeedsHuman(next.reason);
+      if (locked) throw new NeedsHuman("This account is locked. Reset the password from the sign-in page, then click Resume.");
+      if (!creds.cred && ctx.run.createAttempts < 2) {
+        const create = byAid("createAccountLink");
+        if (create) {
+          await humanClick(create);
+          await waitStable(500);
+          return;
+        }
+      }
+      throw new NeedsHuman("Sign-in was rejected. Check the saved password (Workday settings) or use 'Forgot password', then click Resume.");
+    }
+    if (EXPIRED_RX.test(errs + " " + text(document.body).slice(0, 3e3)) && !byAid("next")) {
+      const why = await resetByEmail(ctx, cred.email || emailFor(ctx, creds), "This employer wants a new password");
+      if (!why) return;
+      throw new NeedsHuman(`This site wants you to set a new password before you sign in (${why}). Use "Forgot your password?" on the page, then click Resume.`);
+    }
+    if (VERIFY_EMAIL_RX.test(errs + " " + text(document.body).slice(0, 3e3)) && !byAid("next")) {
+      const em = cred.email || emailFor(ctx, creds);
+      ctx.log("Workday wants the e-mail verified — looking for its verification email");
+      const r = await askHost({
+        type: "wd:auth:mailVerify",
+        tenantHost: host2,
+        email: em,
+        since: Date.now() - 30 * 6e4,
+        wait: 25e3
+      });
+      if (r?.ok) {
+        ctx.log("Email verified from the link Workday sent — signing in again");
+        ctx.run.authAttempts = Math.max(0, ctx.run.authAttempts - 1);
+        await waitStable(600, 8e3);
+        return;
+      }
+      if (!r?.off && !ctx.run.verifyReset) {
+        ctx.run.verifyReset = true;
+        ctx.run.authAttempts = Math.max(0, ctx.run.authAttempts - 1);
+        await ctx.save();
+        const why = await resetByEmail(ctx, em, `No verification email found${r?.reason ? ` (${r.reason})` : ""}`);
+        if (!why) return;
+        throw new NeedsHuman(
+          `Workday wants you to verify your email, and the password reset by email didn't work either (${why}). Click the link in the email Workday sent, then click Resume.`
+        );
+      }
+      throw new NeedsHuman(
+        `Workday wants you to verify your email${r?.reason ? ` (${r.reason})` : ""}. Click the link in the email it sent — or turn on "Read verification emails" in the side panel — then click Resume.`
+      );
+    }
+    ctx.log("Signed in");
+  }
+  async function handleCreateAccount(ctx) {
+    if (captchaPresent()) throw new NeedsHuman("Solve the CAPTCHA, then click Resume.");
+    const host2 = ctx.run.tenantHost;
+    const creds = await getCreds(host2);
+    const checking = !!ctx.run.recreate && ctx.run.createAttempts === 0;
+    if (creds.blocked && !checking) throw new NeedsHuman(creds.blocked);
+    if (creds.cred && ctx.run.authAttempts < 2 && !checking) {
+      const link = byAid("signInLink") ?? buttonByText(SIGN_IN_TEXT_RX);
+      if (link) {
+        ctx.log("Account already saved for this employer — switching to Sign In");
+        await humanClick(link);
+        await waitStable(500);
+        return;
+      }
+    }
+    if (ctx.run.createAttempts >= 2) throw new NeedsHuman("Account creation failed twice. Finish it yourself, then click Resume.");
+    const email = ctx.profile.personal.email || creds.master?.email || typedEmail();
+    if (!email) throw new NeedsHuman('No e-mail to create the account with: open the side panel → Job Queue card → Applications Account, untick "Use profile email", type your e-mail (it saves when you leave the box), then click Resume.');
+    let password;
+    if (ctx.settings.useMasterPassword && creds.master) {
+      password = creds.master.password;
+      await chrome.runtime.sendMessage({ type: "wd:cred:set", tenantHost: host2, email, password });
+    } else {
+      const r = await chrome.runtime.sendMessage({ type: "wd:cred:generate", tenantHost: host2, email });
+      password = r.password;
+    }
+    const lacks = passwordLacks(password);
+    if (lacks) throw new NeedsHuman(`Workday won't take your saved Workday password for a new account: it needs ${lacks}. Change it in Queue Manager → Workday & sign-in, then click Resume.`);
+    ctx.run.createAttempts++;
+    await ctx.save();
+    const pws = authPasswordInputs();
+    const emailEl = byAid("email") ?? authEmailInput();
+    const pw = byAid("password") ?? pws[0] ?? null;
+    const verify = byAid("verifyPassword") ?? (pws[1] && pws[1] !== pw ? pws[1] : null);
+    if (!emailEl || !pw) throw new NeedsHuman("Create-account form fields not found.");
+    await setText(emailEl, email);
+    await pace(ctx);
+    await setText(pw, password);
+    await pace(ctx);
+    if (verify) await setText(verify, password);
+    await pace(ctx);
+    const terms = byAid("createAccountCheckbox");
+    if (terms) {
+      if (!ctx.settings.consentCreateAccountTerms) {
+        throw new NeedsHuman("Read and tick the account terms box (or allow it once in Workday settings), then click Resume.", "Create account terms");
+      }
+      if (!await setCheckbox(terms, true)) throw new NeedsHuman("Couldn't tick the account terms box — tick it, then click Resume.");
+    }
+    await submit("createAccountSubmit", CREATE_ACCOUNT_TEXT_RX);
+    const errs = errorMessages().map((e) => e.text).join(" ");
+    if (ACCOUNT_EXISTS_RX.test(errs)) {
+      ctx.log("An account already exists for this email — switching to Sign In", "warn");
+      if (!(ctx.settings.useMasterPassword && creds.master)) {
+        throw new NeedsHuman(
+          "You already have an account with this employer, but its password isn't saved. Sign in (or use 'Forgot password'), then click Resume. Tip: turn on 'one password for all tenants' in settings."
+        );
+      }
+      if (checking) await askHost({ type: "wd:auth:rejected", tenantHost: host2, password, locked: false });
+      const link = byAid("signInLink");
+      if (link) await humanClick(link);
+      await waitStable(500);
+      return;
+    }
+    if (/password|passwort|kennwort|mot de passe|contraseña|senha|wachtwoord|hasło|パスワード|密码/iu.test(errs)) throw new NeedsHuman(`Workday rejected the password: ${errs}`);
+    if (errs) throw new NeedsHuman(`Account creation error: ${errs}`);
+    ctx.log("Account created; credentials saved (encrypted) for this employer");
+  }
+
   // src/workday/overlay.ts
   var host = null;
   var root = null;
@@ -3029,6 +3335,12 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (!btn) throw new NeedsHuman("Couldn't find the Next / Save and Continue button.");
     if (isSubmitButton(btn)) return "stop";
     const before = `${activeStepName()}|${detectPage()}`;
+    const at = document.activeElement;
+    if (at && at !== document.body) {
+      at.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      at.blur?.();
+      await sleep(150);
+    }
     await humanClick(btn);
     await sleep(500);
     const outcome = await waitFor(
@@ -3064,6 +3376,8 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     return "stop";
   }
   async function fillAndNext(ctx, handler) {
+    await waitFor(() => qa('[data-automation-id^="formField-"], input[type="file"], [data-automation-id="add-button"], [data-automation-id="Add"]').some(isVisible), 8e3, 150).catch(() => null);
+    await waitStable(300, 4e3);
     if (handler) await handler(ctx);
     await genericFill(ctx);
     for (let pass = 0; pass < 2; pass++) {
@@ -3132,11 +3446,30 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         return "next";
       }
       case "signIn":
-        await handleSignIn(ctx);
+      case "createAccount": {
+        if (!await accountBoxes()) {
+          const key2 = "ohWdAuthReload";
+          let again = false;
+          try {
+            again = sessionStorage.getItem(key2) === "1";
+            sessionStorage.setItem(key2, "1");
+          } catch {
+            again = true;
+          }
+          if (again) throw new NeedsHuman("The sign-in page didn't finish loading. Reload it, then click Resume.");
+          ctx.log("The sign-in page didn't finish loading — reloading it once", "warn");
+          location.reload();
+          await sleep(15e3);
+          return "continue";
+        }
+        try {
+          sessionStorage.removeItem("ohWdAuthReload");
+        } catch {
+        }
+        if (detectPage() === "createAccount") await handleCreateAccount(ctx);
+        else if (detectPage() === "signIn") await handleSignIn(ctx);
         return "continue";
-      case "createAccount":
-        await handleCreateAccount(ctx);
-        return "continue";
+      }
       case "verifyEmail": {
         const r = await chrome.runtime.sendMessage({ type: "wd:auth:mailVerify", tenantHost: ctx.run.tenantHost, email: ctx.profile.personal.email, since: Date.now() - 10 * 6e4 }).catch(() => null);
         if (r?.ok) {
@@ -3162,6 +3495,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       case "selfIdentify":
         return fillAndNext(ctx, selfIdentify);
       case "review": {
+        for (let i = 0; i < 16 && reviewDiff(ctx).length; i++) await sleep(500);
         const missing = reviewDiff(ctx);
         if (missing.length) ctx.log(`Not visible on Review (check): ${missing.join(", ")}`, "warn");
         if (ctx.run.llmFilled.length) ctx.log(`AI-answered (please check): ${ctx.run.llmFilled.map((x) => x.label).join("; ")}`, "warn");
@@ -4132,13 +4466,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     const list = box ? await skillsList() : [];
     if (!box || !list.length) return;
     const c = box.closest('[data-automation-id^="formField"]') ?? box;
-    let added = 0;
-    for (const s of list.slice(0, SKILLS_MAX)) {
-      if (detectPage() !== "myExperience" || multiselectSelected(c).length >= SKILLS_MAX) break;
-      if (multiselectSelected(c).some((x) => similarity(x, s) >= 0.85)) continue;
-      if (await multiselectPick(c, s, { min: 0.75 })) added++;
-      await sleep(150);
-    }
+    const added = await addSkills(c, list, SKILLS_MAX, () => sleep(150));
     say(`skills: ${added} added`);
   }
   var SKILLS_MAX = 10;

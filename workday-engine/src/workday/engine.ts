@@ -12,7 +12,7 @@ import { Aborted, NeedsHuman, byAid, humanClick, isVisible, labelOf, qa, setAbor
 import { enableTrustedFallback, readValue } from "./controls.js";
 import { activeStepName, detectPage, errorMessages, isSubmitButton, jobKeyFor, nextButton, postingClosed, reqIdFromUrl, scrapeJob, tenantHost } from "./detect.js";
 import { ALREADY_APPLIED_RX, APPLY_TEXT_RX } from "./i18n.js";
-import { handleCreateAccount, handleSignIn } from "./auth.js";
+import { accountBoxes, handleCreateAccount, handleSignIn } from "./auth.js";
 import { addFlag, type Ctx } from "./context.js";
 import {
   fixFieldFromError,
@@ -143,6 +143,13 @@ async function clickNext(ctx: Ctx): Promise<StepResult> {
   if (!btn) throw new NeedsHuman("Couldn't find the Next / Save and Continue button.");
   if (isSubmitButton(btn)) return "stop";
   const before = `${activeStepName()}|${detectPage()}`;
+  // A picker left open eats the press: Save and Continue then only closes the list.
+  const at = document.activeElement as HTMLElement | null;
+  if (at && at !== document.body) {
+    at.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+    at.blur?.();
+    await sleep(150);
+  }
   await humanClick(btn);
   await sleep(500);
   const outcome = await waitFor(
@@ -183,6 +190,9 @@ function pageFilled(ctx: Ctx): StepResult {
 }
 
 async function fillAndNext(ctx: Ctx, handler?: (c: Ctx) => Promise<void>): Promise<StepResult> {
+  // The step bar is drawn before the fields: wait for them, or the page counts as done with nothing filled.
+  await waitFor(() => qa('[data-automation-id^="formField-"], input[type="file"], [data-automation-id="add-button"], [data-automation-id="Add"]').some(isVisible), 8000, 150).catch(() => null);
+  await waitStable(300, 4000);
   if (handler) await handler(ctx);
   await genericFill(ctx);
   // [oh] An answer can reveal more questions ("If yes, please explain"): fill those before Next
@@ -264,11 +274,23 @@ async function handlePage(ctx: Ctx, page: PageKind): Promise<StepResult> {
       return "next";
     }
     case "signIn":
-      await handleSignIn(ctx);
+    case "createAccount": {
+      if (!(await accountBoxes())) {
+        // A sign-in page that never draws its boxes: one reload brings them back.
+        const key = "ohWdAuthReload";
+        let again = false;
+        try { again = sessionStorage.getItem(key) === "1"; sessionStorage.setItem(key, "1"); } catch { again = true; }
+        if (again) throw new NeedsHuman("The sign-in page didn't finish loading. Reload it, then click Resume.");
+        ctx.log("The sign-in page didn't finish loading — reloading it once", "warn");
+        location.reload();
+        await sleep(15000);
+        return "continue";
+      }
+      try { sessionStorage.removeItem("ohWdAuthReload"); } catch { /* storage blocked */ }
+      if (detectPage() === "createAccount") await handleCreateAccount(ctx);
+      else if (detectPage() === "signIn") await handleSignIn(ctx);
       return "continue";
-    case "createAccount":
-      await handleCreateAccount(ctx);
-      return "continue";
+    }
     case "verifyEmail": {
       // [oh] The host can open the emailed link (your Gmail, opt-in); then the run signs in.
       const r = (await chrome.runtime
@@ -297,6 +319,8 @@ async function handlePage(ctx: Ctx, page: PageKind): Promise<StepResult> {
     case "selfIdentify":
       return fillAndNext(ctx, selfIdentify);
     case "review": {
+      // The summary draws in parts, your jobs a moment after your details: up to 8 s for the rest.
+      for (let i = 0; i < 16 && reviewDiff(ctx).length; i++) await sleep(500);
       const missing = reviewDiff(ctx);
       if (missing.length) ctx.log(`Not visible on Review (check): ${missing.join(", ")}`, "warn");
       if (ctx.run.llmFilled.length) ctx.log(`AI-answered (please check): ${ctx.run.llmFilled.map((x) => x.label).join("; ")}`, "warn");

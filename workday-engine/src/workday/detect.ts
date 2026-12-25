@@ -146,6 +146,8 @@ export function detectPage(): PageKind {
 
   if (anyAid("applyButton") || anyAid("jobDescription")) return "jobPosting";
   if (anyAid("candidateHome")) return "candidateHome";
+  // [oh] The step bar of the account step, its boxes not drawn (the engine waits, then reloads once).
+  if (step && /create account|sign ?in|log ?in|anmeld|konto erstellen|connexion|iniciar sesi[oó]n/i.test(step)) return "signIn";
   return "unknown";
 }
 

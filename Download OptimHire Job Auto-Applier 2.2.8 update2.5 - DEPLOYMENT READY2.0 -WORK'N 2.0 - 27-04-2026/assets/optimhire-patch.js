@@ -3746,14 +3746,131 @@
 
   const KO_EXTRA_CITIZEN_RE = /\b(additional|second|dual|another|other|multiple|more than one|any other)\b.{0,40}\b(citizenships?|nationalit(y|ies)|permanent residen(cy|ce|t)|residenc(y|ies))\b|\b(citizenships?|nationalit(y|ies)|permanent residen(cy|ce))\b.{0,40}\b(of )?(any|an|another) other countr/;
   const KO_SANCTIONED_CITIZEN_RE = /\b(citizen|national|resident|citizenship|nationality|residency)\w*\b.{0,80}\b(iran|cuba|syria|north korea|crimea|sanctioned countr)/;
+  /* Where THIS job is, as the posting writes it ("Dublin, Ireland"), kept for the apply pages like
+     jobCountry(). Empty for a remote job: its city is not an office. */
+  function jobPlace() {
+    let t = '';
+    try {
+      const base = location.hostname + location.pathname.replace(/\/(apply|application|applyManually|autofillWithResume)\b.*$/i, '');
+      for (const el of $$('[data-automation-id="locations"],[data-automation-id="jobPostingLocation"],.posting-categories .location,.job__location,[class*="job-location" i],[class*="jobLocation" i]').slice(0, 10)) {
+        if (el.querySelector('input,select,textarea')) continue;
+        const x = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (x && x.length < 200) { t = x; break; }
+      }
+      if (t) sessionStorage.setItem('ohKoPlace', JSON.stringify({ base, t }));
+      else {
+        const s = JSON.parse(sessionStorage.getItem('ohKoPlace') || 'null');
+        if (s && (location.hostname + location.pathname).startsWith(s.base)) t = s.t;
+        if (!t) { const m = decodeURIComponent(location.pathname).match(/\/job\/([^/]+)\/[^/]+/i); if (m) t = m[1].replace(/[-_]+/g, ' '); }
+      }
+    } catch (_) {}
+    return /\bremote\b|work from home|anywhere/i.test(t) ? '' : t;
+  }
+  /* The one option naming the job's own place, else your city or county; null when none or several do. */
+  const KO_PLACE_STOP = /^(the|and|for|yes|can|not|meet|this|requirement|office|offices|location|locations|city|county|ireland|united|kingdom|states|america|street|avenue|road|park|north|south|east|west|new|hybrid|site|main|house|building|centre|center|based|other|select)$/;
+  function koPlacePick(opts) {
+    const words = (t) => (String(t || '').toLowerCase().match(/[\p{L}]{3,}/gu) || []).filter(w => !KO_PLACE_STOP.test(w));
+    const home = _koProfile || {};
+    for (const place of [jobPlace(), home.city, home.state || home.county]) {
+      const mine = words(place);
+      if (!mine.length) continue;
+      const hits = opts.filter(o => words(o).some(w => mine.includes(w)));
+      if (hits.length === 1) return hits[0];
+    }
+    return null;
+  }
+  const KO_DEMONYM = { american: 'united states', british: 'united kingdom', irish: 'ireland', canadian: 'canada', australian: 'australia', german: 'germany', french: 'france', dutch: 'netherlands',
+    spanish: 'spain', portuguese: 'portugal', italian: 'italy', polish: 'poland', swedish: 'sweden', swiss: 'switzerland', indian: 'india', nigerian: 'nigeria' };
+  /* Your citizenship: { eu, of: country or '' }, or null when your profile doesn't state one. An
+     "EU Citizen" who lives in an EU country is read as that country's. */
+  function koCitizenship() {
+    const p = _koProfile || {};
+    const t = [p.citizenship, p.nationality].map(x => String(x || '').trim()).filter(Boolean).join(' / ');
+    if (!t || /\bnon[- ]?e[ue]\b/i.test(t)) return null;
+    const dm = Object.keys(KO_DEMONYM).find(k => new RegExp('\\b' + k + '\\b', 'i').test(t));
+    let of = dm ? KO_DEMONYM[dm] : koCountry(t);
+    const eu = EU_EEA.includes(of) || /\b(eu|e\.u\.|eea|european)\b/i.test(t);
+    if (!of && eu) { const h = koCanon(p.country || ''); if (EU_EEA.includes(h)) of = h; }
+    return of || eu ? { eu, of } : null;
+  }
+  const koNamesCountry = (o, c) => !!c && (koCountry(o) === c || Object.keys(KO_DEMONYM).some(k => KO_DEMONYM[k] === c && new RegExp('\\b' + k + '\\b', 'i').test(o)));
+  /* You worked there: a company on your CV, as whole words ("Citi" is not in "Citizens Bank"). */
+  function koWorkAt(label) {
+    const sp = (x) => ' ' + String(x || '').toLowerCase().replace(/\b(inc|ltd|llc|plc|gmbh|limited|group|corp(oration)?|company|co)\b\.?/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+    const l = sp(label), hosts = location.hostname.toLowerCase().split('.').map(h => h.replace(/[^a-z0-9]/g, ''));
+    return ((_koCv && _koCv.work) || []).find(w => {
+      const n = sp(w.company), g = koSlug(w.company);
+      return n.trim().length >= 3 && (l.includes(n) || hosts.some(h => h === g || (g.length >= 5 && h.includes(g))));
+    }) || null;
+  }
+  /* What the employers' own Workday questions ask. Any length: Citi's relatives question runs
+     past 500 characters of footnotes. */
+  function koAnswerMore(raw, l, f, asks, yn) {
+    const c = koCitizenship();
+    /* "Which best describes your existing immigration permission?": the passport you hold, never "No". */
+    if (/\b(existing|current)\b.{0,20}\b(immigration|visa|residen\w+) (permission|status)\b|\bimmigration permission\b/.test(l) && !/sponsor/.test(l)) {
+      if (!c) return null;
+      return { kind: 'immigration permission', answer: c.eu ? 'EU Citizen' : '', why: 'your citizenship', pick: (opts) => {
+        const own = opts.filter(o => /passport|citizen|national/i.test(o) && !/\bnon\b|\bnot\b|family|\bfam\b|spouse|dependan?t/i.test(o));
+        return own.find(o => koNamesCountry(o, c.of)) || (c.eu && own.find(o => /\b(eu|eea|european)\b/i.test(o))) || null;
+      } };
+    }
+    /* "Citizenship Status": "Citizen (Ireland)", "EU Citizen (Lithuania)", "Non EU Citizen"… */
+    if (/^(your |current |please select (your )?)*(citizenship|nationality)( ?\/ ?\w+)? status\b/.test(l)) {
+      if (!c) return null;
+      return { kind: 'citizenship status', answer: c.of ? 'Citizen (' + c.of.replace(/\b[a-z]/g, x => x.toUpperCase()) + ')' : 'EU Citizen', why: 'your citizenship', pick: (opts) => {
+        const own = opts.filter(o => /citizen|national/i.test(o) && !/\bnon\b|\bnot\b|resident|family/i.test(o));
+        const here = own.filter(o => koNamesCountry(o, c.of));
+        return here.find(o => /^citizen\b/i.test(o)) || here[0] || (c.eu && own.find(o => /^(an? )?(eu|eea|european)\b/i.test(o) && !/\(/.test(o))) || null;
+      } };
+    }
+    /* "US Citizen, green card holder or a protected person under 8 USC 1324b?": yes only if you are. */
+    if (asks && /\b(us|u\.s\.|united states) citizen/.test(l) && /protected (person|individual)|1324b|refugee|asylee/.test(l) && !/authori[sz]ed|sponsor/.test(l)) {
+      return c ? yn(c.of === 'united states', 'US person', 'your profile') : null;
+    }
+    if (asks && /\b(citizens?|nationals?) of (another|any other|a second|more than one|multiple|two or more) countr/.test(l)) return yn(false, 'other citizenship', 'your answer');
+    /* "Have you ever accepted an offer to work at X?" = did you work there. */
+    if (asks && /\b(ever|previously|before)\b/.test(l) && /\b(accepted|signed)\b.{0,30}\boffer\b.{0,30}\b(work|employment|job|position|role|join|with|from|at)\b/.test(l)) {
+      const w = koWorkAt(l);
+      return yn(!!w || !!f.previouslyEmployed, 'previously employed there', w ? 'on your CV' : 'your answer');
+    }
+    /* Relatives, however the question is footnoted or introduced. */
+    if (asks && /\b(relatives?|family members?|covered relationships?)\b/.test(l) && /\b(employ\w*|work(s|ing)?|senior management)\b/.test(l) &&
+        /\b(do|does|have|are|is) (you|any|there)\b/.test(l) && !/relocat|visa|sponsor|authori[sz]|medical|leave\b/.test(l)) return yn(f.relatives, 'relatives employed', 'your answer');
+    if (asks && /\breferr(al|ed)\b/.test(l) && /senior commercial|government (official|person|employee)|public official|\bscp\b/.test(l)) return yn(false, 'referral by an official', 'your answer');
+    if (asks && /\b(commitments?|obligations?|agreements?)\b.{0,60}\b(another|other|third)\b.{0,20}\b(organi[sz]ation|employer|company|part(y|ies))/.test(l) &&
+        /\b(affect|conflict|interfere|impact|prevent|restrict|limit)/.test(l)) return yn(f.nonCompete, 'other commitments', 'your answer');
+    /* "Are you less than 65 years old?" */
+    const under = asks && l.match(/\b(?:less than|under|below|younger than)\s+(?:the age of\s+)?(6\d|7\d)\b/);
+    if (under && /\b(age|years|old)\b/.test(l) && !/experience/.test(l)) {
+      const born = Date.parse((_koProfile || {}).date_of_birth || '');
+      if (!isNaN(born)) return yn((Date.now() - born) / 31557600000 < Number(under[1]), 'age', 'your date of birth');
+      if (Number(f.yearsExperience) < 40) return yn(true, 'age', 'your career so far');
+    }
+    if (/\bwhat (was|were) your (work|office) location/.test(l)) {
+      const w = koWorkAt(l);
+      if (w && w.location) return { kind: 'past job', answer: String(w.location), why: 'on your CV' };
+    }
+    /* The office: the role's own city, not the first one listed. */
+    if (/\b(which|what|preferred|select|choose)\b.{0,40}\b(office|site|location)s?\b/.test(l) && /\b(apply|applying|prefer|preferred|interested|role|position|work (from|at|in))\b/.test(l) &&
+        !/where (do|are) you|you (live|reside|located|based)|currently/.test(l)) return { kind: 'office', answer: '', why: 'where the job is', pick: koPlacePick };
+    return null;
+  }
   /* What a knockout question asks, and your answer to it. */
   function koAnswer(label) {
     const raw = String(label || '').replace(/\s+/g, ' ').replace(/\*+\s*$/, '').trim();
-    if (raw.length < 8 || raw.length > 500) return null;
+    if (raw.length < 8 || raw.length > 2000) return null;
     const l = raw.toLowerCase();
     const f = koFacts();
     const yn = (b, kind, why, extra) => (b == null ? null : Object.assign({ kind, answer: b ? 'Yes' : 'No', why }, extra || {}));
     const asks = /\?|^(are|do|does|will|would|can|could|is|have|has|did|were)\b/.test(l);
+    const more = koAnswerMore(raw, l, f, asks, yn);
+    if (more) return more;
+    if (raw.length > 500) {
+      /* A long hybrid-work statement ending in "can you meet this requirement?" (Fidelity). */
+      if (/\b(can|able to|willing to|agree to)\b.{0,80}\b(meet|commit|comply|requirement)/.test(l) && /hybrid|in[- ]office|in the office|on-?site/.test(l)) return yn(f.hybrid, 'hybrid', 'your answer');
+      return null;
+    }
     const country = koCountry(raw) || jobCountry();
     const where = country ? `job in ${country}` : 'where you live';
     /* Citizenship questions that are not about the right to work: an
@@ -3797,8 +3914,7 @@
     if (/non-?compete|non-?solicit|restrictive covenant|post-?employment (restriction|obligation|covenant)|(restrict|prevent|limit|prohibit)\w*\b.{0,60}\b(former|current|previous|past|prior) employer|\b(former|current|previous|past|prior) employer\b.{0,80}\b(restrict|prevent|prohibit)/.test(l)) return yn(f.nonCompete, 'non-compete', 'your answer');
     if (/(relatives?|family members?)\b.{0,60}\b(employ|work)|\b(employ|work)\w*\b.{0,60}\b(relatives?|family members?)\b|related to (anyone|an employee|someone|any employee)/.test(l)) return yn(f.relatives, 'relatives employed', 'your answer');
     if (/\b(previously|ever|formerly|before)\b.{0,40}\b(employed|worked|work|been an? (employee|contractor))\b.{0,12}\b(by|for|at|with)\b|former employee|\bcurrent or former\b.{0,20}employee/.test(l)) {
-      const companies = ((_koCv && _koCv.work) || []).map(w => koSlug(w.company)).filter(s => s.length >= 3);
-      const hit = companies.some(s => koSlug(l).includes(s) || location.hostname.replace(/[^a-z0-9]/g, '').includes(s));
+      const hit = !!koWorkAt(l);
       return yn(hit || !!f.previouslyEmployed, 'previously employed there', hit ? 'on your CV' : 'your answer');
     }
     if (/(fluent|proficien\w*|business[- ]level|professional working)( in)? english|speak english|english (fluency|proficiency|language skills)/.test(l)) return yn(f.englishFluent, 'English', 'your answer');
@@ -3879,6 +3995,8 @@
   function koPick(texts, ko) {
     const opts = texts.map(t => String(t || '').replace(/\s+/g, ' ').trim()).filter(t => t && !/^(select|choose|please select|select one|no selection|none selected|make a selection|[-–—]{1,2}\s*(select|choose|please|none|make)|--)/i.test(t));
     if (!opts.length) return null;
+    if (ko.pick) return ko.pick(opts);
+    if (!ko.answer) return null;
     if ((ko.kind === 'authorisation' || ko.kind === 'sponsorship') && ko.canWork != null) {
       const wants = ko.canWork ? ['A'] : ko.kind === 'sponsorship' ? ['S', 'N'] : ['N', 'S'];
       for (const w of wants) { const o = opts.find(x => koAuthState(x, ko.kind) === w); if (o) return o; }
@@ -3886,7 +4004,10 @@
     }
     if (ko.answer === 'Yes' || ko.answer === 'No') {
       const want = ko.answer.toLowerCase();
-      return opts.find(o => o.toLowerCase() === want) || opts.find(o => optionMeans(o) === want) || null;
+      const same = opts.filter(o => optionMeans(o) === want);
+      /* "Yes, for Galway" / "Yes, for Dublin": the job's own city, never the first one. */
+      if (same.length > 1 && /^(hybrid|on-site|relocation)$/.test(ko.kind) && !same.some(o => o.toLowerCase() === want)) return koPlacePick(same);
+      return opts.find(o => o.toLowerCase() === want) || same[0] || null;
     }
     if (ko.kind === 'years' || ko.kind === 'salary') {
       const a0 = koNum(ko.answer)[0];
@@ -3917,7 +4038,7 @@
       const ko = koAnswer(label);
       if (!ko) return null;
       if (options && options.length) return koPick(options, ko);
-      return ko.answer;
+      return ko.answer || null;
     } catch (_) { return null; }
   };
 
@@ -5529,7 +5650,14 @@
 
     /* Knockout questions: your true answer, per job (see koAnswer). */
     const ko = koAnswer(label);
-    if (ko) return ko.answer;
+    if (ko && (ko.answer || !ko.pick)) return ko.answer;
+    /* "What was your work email / employee ID?" is about a past job there: not your own details. */
+    if (/\b(was|were) your (work|office|employee|staff|corporate|company|business)\b/i.test(label)) return '';
+    /* "Enter today's date", "Date signed": today, never your start date or date of birth. */
+    if (/^(please )?(enter |provide |select )?(today'?s|the current|current) date\b|^date (signed|of signature)$|^signature date$/.test(foldText(_en).replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim())) {
+      const d = new Date(), two = (n) => String(n).padStart(2, '0'), dd = two(d.getDate()), mm = two(d.getMonth() + 1), yy = d.getFullYear();
+      return inputType === 'date' ? yy + '-' + mm + '-' + dd : jobCountry() === 'united states' ? mm + '/' + dd + '/' + yy : dd + '/' + mm + '/' + yy;
+    }
 
     // T25: Q&A memory — an answer that went through on a confirmed
     // application wins over the generic rules below.

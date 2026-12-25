@@ -12,7 +12,7 @@
  * works or the account is locked (your Gmail, opt-in), and says "stop" for an
  * employer that can't be signed in to, so its next jobs never try again.
  */
-import { NeedsHuman, buttonByText, byAid, humanClick, isVisible, qa, sleep, text, waitStable } from "./dom.js";
+import { NeedsHuman, buttonByText, byAid, humanClick, isVisible, qa, sleep, text, waitFor, waitStable } from "./dom.js";
 import { setCheckbox, setText } from "./controls.js";
 import { authEmailInput, authPasswordInputs, errorMessages } from "./detect.js";
 import { sel } from "./selectors.js";
@@ -40,6 +40,8 @@ function isLocked(errs: string): boolean {
 }
 
 const FORGOT_RX = /forgot (your )?password|passwort vergessen|mot de passe oubli|olvid\S* (su |tu )?contraseña|esqueceu (a |sua )?senha|password dimenticata|wachtwoord vergeten|nie pamiętasz hasła/i;
+
+const EXPIRED_RX = /password (?:has |is )?expired|(?:must|need to|required to|have to) (?:change|reset|update) your password|password (?:change|reset) (?:is )?required|passwort (?:ist )?abgelaufen|mot de passe a expiré|contraseña ha (?:caducado|expirado)/iu;
 
 async function askHost<T>(msg: Record<string, unknown>): Promise<T | null> {
   try {
@@ -142,9 +144,30 @@ function onScreen(key: "signInSubmit" | "createAccountSubmit", label: RegExp): H
 async function submit(key: "signInSubmit" | "createAccountSubmit", label: RegExp): Promise<void> {
   const btn = byAid(key) ?? buttonByText(label) ?? onScreen(key, label);
   if (!btn) throw new NeedsHuman("Couldn't find the submit button on the sign-in form.");
+  // [oh] Workday answers over the network with no page load, often 1–2 s later: the page is read once
+  // the form is gone or a new message shows. Read sooner, an account just made counted as refused.
+  const said = () => errorMessages().map((e) => e.text).join(" ");
+  const before = said();
+  const pw = byAid("password") ?? authPasswordInputs()[0] ?? null;
   await humanClick(btn);
   await sleep(400);
+  await waitFor(() => !pw || !pw.isConnected || !isVisible(pw) || (!!said() && said() !== before), 12000, 150).catch(() => null);
   await waitStable(700, 15000);
+}
+
+/** [oh] What Workday's own password rules would refuse in this password ("" when it is fine). */
+function passwordLacks(p: string): string {
+  return [p.length < 8 && "8 characters", !/[a-z]/.test(p) && "a small letter", !/[A-Z]/.test(p) && "a capital letter", !/\d/.test(p) && "a number", !/[^A-Za-z0-9]/.test(p) && "a symbol"]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** [oh] The step bar ("Create Account/Sign In") is drawn before the boxes. Acting on it noted a new
+ *  employer as known and spent a sign-in that could only fail. False: the boxes were not there. */
+export async function accountBoxes(): Promise<boolean> {
+  const there = () => !!(byAid("signInWithEmail") || buttonByText(SIGN_IN_WITH_EMAIL_RX) || authPasswordInputs().length || captchaPresent());
+  if (there()) return true;
+  return !!(await waitFor(there, 10000, 150).catch(() => false));
 }
 
 export async function handleSignIn(ctx: Ctx): Promise<void> {
@@ -195,6 +218,19 @@ export async function handleSignIn(ctx: Ctx): Promise<void> {
     // [oh] The host decides: another of your passwords, a reset by email, or stop for this employer.
     const next = await askHost<AuthNext>({ type: "wd:auth:rejected", tenantHost: host, password: cred.password, locked });
     if (next?.retry) return;
+    // No account here after all? A site is noted as known when Create Account is pressed, not when it
+    // worked. Tried once before a reset: it goes in, or Workday says the address exists.
+    if (!locked && !ctx.run.recreate && ctx.run.createAttempts === 0) {
+      const create = byAid("createAccountLink") ?? buttonByText(CREATE_ACCOUNT_TEXT_RX);
+      if (create) {
+        ctx.run.recreate = true;
+        await ctx.save();
+        ctx.log("Sign-in refused — checking whether there is an account here yet (Create Account)");
+        await humanClick(create);
+        await waitStable(500);
+        return;
+      }
+    }
     if (next?.reset) {
       const why = await resetByEmail(ctx, cred.email || emailFor(ctx, creds));
       if (!why) return;
@@ -211,6 +247,12 @@ export async function handleSignIn(ctx: Ctx): Promise<void> {
       }
     }
     throw new NeedsHuman("Sign-in was rejected. Check the saved password (Workday settings) or use 'Forgot password', then click Resume.");
+  }
+  // [oh] "Your password has expired": the site wants a new one, by the link it emails.
+  if (EXPIRED_RX.test(errs + " " + text(document.body).slice(0, 3000)) && !byAid("next")) {
+    const why = await resetByEmail(ctx, cred.email || emailFor(ctx, creds), "This employer wants a new password");
+    if (!why) return;
+    throw new NeedsHuman(`This site wants you to set a new password before you sign in (${why}). Use "Forgot your password?" on the page, then click Resume.`);
   }
   if (VERIFY_EMAIL_RX.test(errs + " " + text(document.body).slice(0, 3000)) && !byAid("next")) {
     // [oh] "Verify your account before you sign in" (seen at Medtronic, on the sign-in page): with
@@ -252,9 +294,10 @@ export async function handleCreateAccount(ctx: Ctx): Promise<void> {
   if (captchaPresent()) throw new NeedsHuman("Solve the CAPTCHA, then click Resume.");
   const host = ctx.run.tenantHost;
   const creds = await getCreds(host);
-  if (creds.blocked) throw new NeedsHuman(creds.blocked); // [oh]
+  const checking = !!ctx.run.recreate && ctx.run.createAttempts === 0; // [oh] sent here by a refused sign-in
+  if (creds.blocked && !checking) throw new NeedsHuman(creds.blocked); // [oh]
 
-  if (creds.cred && ctx.run.authAttempts < 2) {
+  if (creds.cred && ctx.run.authAttempts < 2 && !checking) {
     // We already have an account here; go back to sign in rather than make a duplicate.
     const link = byAid("signInLink") ?? buttonByText(SIGN_IN_TEXT_RX);
     if (link) {
@@ -277,6 +320,9 @@ export async function handleCreateAccount(ctx: Ctx): Promise<void> {
     const r = (await chrome.runtime.sendMessage({ type: "wd:cred:generate", tenantHost: host, email })) as { password: string };
     password = r.password;
   }
+
+  const lacks = passwordLacks(password);
+  if (lacks) throw new NeedsHuman(`Workday won't take your saved Workday password for a new account: it needs ${lacks}. Change it in Queue Manager → Workday & sign-in, then click Resume.`);
 
   ctx.run.createAttempts++;
   await ctx.save();
@@ -309,6 +355,8 @@ export async function handleCreateAccount(ctx: Ctx): Promise<void> {
         "You already have an account with this employer, but its password isn't saved. Sign in (or use 'Forgot password'), then click Resume. Tip: turn on 'one password for all tenants' in settings."
       );
     }
+    // [oh] It does exist, with another password: the host carries on from there (reset, or stop).
+    if (checking) await askHost<AuthNext>({ type: "wd:auth:rejected", tenantHost: host, password, locked: false });
     const link = byAid("signInLink");
     if (link) await humanClick(link);
     await waitStable(500);
