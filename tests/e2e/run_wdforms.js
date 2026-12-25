@@ -1,10 +1,13 @@
-// E2E: the Workday engine on a whole Workday application (site/wd/mock-workday.js, the mock tenant from
+// E2E: the Workday engine, with nothing switched on in storage, on a whole Workday application (site/wd/mock-workday.js, the mock tenant from
 // Job Genie: React, data-automation-id markup, click_filter overlays, spinbutton dates, nested pickers,
 // choices whose tick box alone takes the click, an upload box that is a new element after a delete).
 //   acme    job page → Apply → Create Account → résumé page → five steps → Review → Submit
 //   sf      Salesforce's My Experience: "Work History" with no automation id, degree codes, 3 skills at most
 //   globex  the same tenant in German
 //   stale   the sign-in page never draws its boxes the first time, then holds another tool's address
+//   auto    the same job sent by OptimHire's own run (FILL_COMPLEX_FORM): filled and submitted by the engine, reported back
+//   queue   the same job from the CSV queue
+//   self    Workday pages you open yourself, no run going: not filled, never submitted
 //   ghost   a site noted as known with no account on it: Create Account, not a password reset
 const path=require('path'), https=require('https'), fs=require('fs');
 const {chromium}=require(require('child_process').execSync('npm root -g').toString().trim()+'/playwright/index.js');
@@ -36,25 +39,28 @@ const PROFILE={
   certifications:[],languages:[],
   answers:{authorizedCountries:['United Kingdom'],needsSponsorship:false,salaryExpectation:'85000',noticePeriod:'1 month',earliestStartDate:'',willingToRelocate:false,openToHybrid:true,openToOnsite:true,source:'LinkedIn',previouslyWorkedHere:false},
   eeo:{gender:'decline',hispanicOrLatino:'decline',ethnicity:'decline',veteran:'decline',disability:'decline'} };
-const HOSTS={acme:'acme.wd5.myworkdayjobs.com',sf:'sfdc.wd12.myworkdayjobs.com',globex:'globex.wd3.myworkdayjobs.com',ghost:'ghost.wd1.myworkdayjobs.com',stale:'stale.wd1.myworkdayjobs.com'};
+const HOSTS={acme:'acme.wd5.myworkdayjobs.com',sf:'sfdc.wd12.myworkdayjobs.com',globex:'globex.wd3.myworkdayjobs.com',ghost:'ghost.wd1.myworkdayjobs.com',stale:'stale.wd1.myworkdayjobs.com',auto:'autorun.wd5.myworkdayjobs.com',queue:'queued.wd5.myworkdayjobs.com',self:'selfopen.wd5.myworkdayjobs.com'};
 const EN='/en-US/External/job/London/Senior-Software-Engineer_R-12345', DE='/de-DE/External/job/Berlin/Senior-Software-Engineer_R-777';
 (async()=>{
   await new Promise(r=>srv.listen(443,r));
-  const prof=path.join(__dirname,'profile_wdforms'+(ONLY||'')); fs.rmSync(prof,{recursive:true,force:true});
+  const prof=path.join(__dirname,'profile_wdforms'+path.basename(__filename)); fs.rmSync(prof,{recursive:true,force:true});
   const ctx=await chromium.launchPersistentContext(prof,{channel:'chromium',headless:true,ignoreHTTPSErrors:true,
-    args:[`--disable-extensions-except=${EXT}`,`--load-extension=${EXT}`,'--host-resolver-rules='+Object.values(HOSTS).map(h=>`MAP ${h} 127.0.0.1`).join(','),'--ignore-certificate-errors','--no-proxy-server',
+    args:[`--disable-extensions-except=${EXT}`,`--load-extension=${EXT}`,'--host-resolver-rules='+Object.values(HOSTS).map(h=>`MAP ${h} 127.0.0.1`).join(',')+',MAP optimhire.com ~NOTFOUND,MAP *.optimhire.com ~NOTFOUND,MAP mail.google.com ~NOTFOUND','--ignore-certificate-errors','--no-proxy-server',
       '--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
   let sw=ctx.serviceWorkers()[0]; if(!sw) sw=await ctx.waitForEvent('serviceworker'); const id=sw.url().split('/')[2];
   const qm=await ctx.newPage(); await qm.goto(`chrome-extension://${id}/tabs/jobQueue.html`); await sleep(1200);
-  await qm.evaluate(a=>new Promise(r=>chrome.storage.local.set(a,r)),{ohWdEngineForms:true,ohWorkdayProfile:PROFILE,
+  await qm.evaluate(a=>new Promise(r=>chrome.storage.local.set(a,r)),{ohWorkdayProfile:PROFILE,
     ohWorkdayLogin:{email:EMAIL,password:PW,sites:{[HOSTS.ghost]:{state:'account'}}},
     userDetails:{first_name:'Jane',last_name:'Doe',email:EMAIL,country:'United Kingdom',city:'London',resume:`https://${HOSTS.acme}/cv.pdf`}});
-  const run=async(name,url)=>{
-    const page=await ctx.newPage(), log=[];
+  const run=async(name,url,via)=>{
+    let page=null; const log=[];
+    if(via&&via.opens){ const p=ctx.waitForEvent('page',{predicate:p=>p.url().includes(HOSTS[name])||p.url()==='about:blank',timeout:30000}); await via.go(); page=await p; }
+    else page=await ctx.newPage();
     page.on('console',m=>{const t=m.text(); if(/\[(OH|WD|Workday)|workday/i.test(t)) log.push(t.slice(0,220));});
     page.on('pageerror',e=>log.push('PAGE ERROR '+e.message));
-    await page.goto(url); await page.waitForSelector('[data-automation-id="jobPostingDescription"]'); await sleep(1500);
-    await qm.evaluate(async h=>{const [t]=await chrome.tabs.query({url:'https://'+h+'/*'}); chrome.tabs.sendMessage(t.id,{type:'OH_AUTOFILL_THIS_PAGE',submit:true},()=>void chrome.runtime.lastError);},HOSTS[name]);
+    if(!(via&&via.opens)){ await page.goto(url); await page.waitForSelector('[data-automation-id="jobPostingDescription"]'); await sleep(1500); }
+    if(via) { if(!via.opens) await via.go(); }
+    else await qm.evaluate(async h=>{const [t]=await chrome.tabs.query({url:'https://'+h+'/*'}); chrome.tabs.sendMessage(t.id,{type:'OH_AUTOFILL_THIS_PAGE',submit:true},()=>void chrome.runtime.lastError);},HOSTS[name]);
     let m=null, last='', still=0;
     const keep={};                                // each step's data as it stood when it was left
     for(let i=0;i<(+process.env.WD_MAX||150);i++){
@@ -71,7 +77,7 @@ const EN='/en-US/External/job/London/Senior-Software-Engineer_R-12345', DE='/de-
     if(process.env.WD_DEBUG){ const runs=await qm.evaluate(()=>new Promise(r=>chrome.storage.local.get(null,d=>{const o=[];const walk=(v,n)=>{ if(!v||typeof v!=='object'||n>4) return; if(Array.isArray(v.log)&&v.tenantHost) o.push([v.tenantHost,v.log.map(l=>[l.t||l.at||l.ts,l.msg||l.message||l.text])]); else for(const k in v) walk(v[k],n+1); }; walk(d,0); r(o);})));
       for(const [h,l] of runs) if(h===HOSTS[name]){ const t0=+new Date(l[0]&&l[0][0]); for(const [t,x] of l) console.log('     +'+Math.round((+new Date(t)-t0)/1000)+'s '+String(x).slice(0,170)); } }
     if(process.env.WD_DEBUG||!m||m.route!=='submitted') console.log('   ['+name+'] ended on',m&&m.route,m&&m.step,'\n     '+log.slice(-40).join('\n     ')+'\n     page: '+body.replace(/\s+/g,' '));
-    return {m,d:(m&&m.data)||{},accounts,start,log};
+    return {page,m,d:(m&&m.data)||{},accounts,start,log};
   };
   const want=n=>!ONLY||ONLY.split(',').includes(n);
   const mon=x=>String((x||{}).m||'').replace(/^0/,'')+'/'+((x||{}).y||'');
@@ -109,6 +115,30 @@ const EN='/en-US/External/job/London/Senior-Software-Engineer_R-12345', DE='/de-
     check(!log.some(l=>/reset email|resetting/i.test(l)),'ghost: with no password reset asked for'); };
   const stale=async()=>{ const {accounts}=await run('stale','https://'+HOSTS.stale+EN);
     check(accounts===JSON.stringify({[EMAIL]:PW}),"stale: a sign-in page that never draws is reloaded once, and your address replaces another tool's",accounts); };
-  await Promise.all([want('stale')&&stale(),want('acme')&&acme(),want('sf')&&sf(),want('globex')&&globex(),want('ghost')&&ghost()].filter(Boolean));
+  const auto=async()=>{
+    await qm.evaluate(()=>{ window.__msgs=[]; chrome.runtime.onMessage.addListener(m=>{ window.__msgs.push(m); }); });
+    const {m,d,log}=await run('auto','https://'+HOSTS.auto+EN,{go:()=>sw.evaluate(async h=>{ const [t]=await chrome.tabs.query({url:'https://'+h+'/*'});
+      await chrome.tabs.sendMessage(t.id,{type:'FILL_COMPLEX_FORM',applicationDetails:{copilot_job_id:'J1',application_id:'A1',ats_name:'workday',seeker:{first_name:'Jane',last_name:'Doe',email:'jane.doe@example.com'}},complexInstructions:{},autoApplyEnabled:true}); },HOSTS.auto)});
+    for(let i=0;i<15&&!await qm.evaluate(()=>window.__msgs.some(x=>x&&x.type==='COMPLEX_FORM_SUCCESS'));i++) await sleep(1000);
+    await sleep(3000);                              // a second report would come now
+    const msgs=await qm.evaluate(()=>window.__msgs.filter(x=>x&&/^COMPLEX_FORM/.test(x.type)).map(x=>({type:x.type,wd:x.fromWdEngine,p:x.progress,m:x.message})));
+    check(m&&m.route==='submitted',"auto: OptimHire's own run goes through every page to Submit",m&&(m.route+' '+m.step));
+    check((d.work||[]).map(w=>w.company).join()==='Globex,Initech'&&d.qSponsor==='No','auto: filled by the engine',(d.work||[]).map(w=>w.company));
+    check(!log.some(l=>/own Workday autofill fills/.test(l)),"auto: not handed to OptimHire's filler");
+    check(msgs.filter(x=>x.type==='COMPLEX_FORM_SUCCESS'&&x.wd).length===1&&!msgs.some(x=>x.type==='COMPLEX_FORM_ERROR'),'auto: success reported to OptimHire once',msgs); };
+  const queue=async()=>{
+    const {m,d}=await run('queue','https://'+HOSTS.queue+EN,{opens:true,go:()=>qm.evaluate(u=>new Promise(r=>chrome.storage.local.set({ohPreferAts:false,ohJobQueue:[{id:'q1',title:'Senior Software Engineer',url:u,status:'pending'}]},()=>chrome.runtime.sendMessage({type:'OH_QUEUE_START',concurrency:1},()=>{void chrome.runtime.lastError; r();}))),'https://'+HOSTS.queue+EN)});
+    check(m&&m.route==='submitted'&&(d.work||[]).length===2,'queue: a CSV queue job goes through every page to Submit',m&&(m.route+' '+m.step));
+    let st=''; for(let i=0;i<15&&st!=='applied';i++){ await sleep(1000); st=await qm.evaluate(()=>new Promise(r=>chrome.storage.local.get('ohJobQueue',x=>r(((x.ohJobQueue||[])[0]||{}).status)))); }
+    check(st==='applied','queue: marked applied',st);
+    await qm.evaluate(()=>new Promise(r=>chrome.runtime.sendMessage({type:'OH_QUEUE_STOP'},()=>{void chrome.runtime.lastError; r();}))); };
+  const self=async()=>{ const base='https://'+HOSTS.self+EN;
+    const a=await ctx.newPage(); await a.goto(base+'?start=wizard&step=5'); const b=await ctx.newPage(); await b.goto(base+'?start=wizard&step=2'); await sleep(14000);
+    const st=p=>p.evaluate(()=>({route:window.__mock.route,step:window.__mock.step,d:window.__mock.data,cd:!!document.getElementById('oh-wd-submit-countdown')}));
+    const r=await st(a), q=await st(b);
+    check(r.route==='wizard'&&r.step===5&&!r.cd,'self: Review you opened yourself is not submitted, and no countdown starts',r);
+    check(q.route==='wizard'&&q.step===2,'self: a questions page you opened yourself stays where you left it',q); console.log('      questions page data:',JSON.stringify([q.d.qAuth,q.d.qSponsor,q.d.qSalary])); };
+  await Promise.all([want('auto')&&auto(),want('self')&&self(),want('stale')&&stale(),want('acme')&&acme(),want('sf')&&sf(),want('globex')&&globex(),want('ghost')&&ghost()].filter(Boolean));
+  if(want('queue')) await queue();                    // the queue marks a run as going: after the others
   console.log(bad?`\n${bad} FAILED`:'\nALL PASS'); await ctx.close(); srv.close(); process.exit(bad?1:0);
 })().catch(e=>{console.error(e); process.exit(2);});

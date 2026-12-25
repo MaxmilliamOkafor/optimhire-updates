@@ -65,12 +65,12 @@
  *    step, submits and reports back like OptimHire's own filler. If it
  *    doesn't answer within 8 s the message goes to OptimHire's filler as
  *    before. ohWdEngineOff: true in storage turns it off.
- *    9b. The engine only does Apply, the sign-in and the account now: on the
- *    first application page (CV, My Information…) it says OH_WD_HANDOFF and
+ *    9b. Only with ohWdEngineForms: false in storage: the engine does just Apply,
+ *    the sign-in and the account, and on the first application page (CV, My Information…) it says OH_WD_HANDOFF and
  *    the job goes to OptimHire's original Workday filler — the FILL_COMPLEX_FORM
  *    OptimHire sent, or the page's "Autofill Application" press, given to it
  *    as it came. That tab's job is OptimHire's from then on (30 min).
- *    ohWdEngineForms: true gives the application pages back to the engine.
+ *    By default the engine fills every page itself, to Submit.
  *
  * 10. Verification codes from the Gmail you are signed in to (opt-in:
  *    ohGmailCodes, Queue Manager → Workday sign-in). Oracle's "Confirm Your

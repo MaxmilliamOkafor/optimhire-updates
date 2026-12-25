@@ -78,27 +78,32 @@ function clearMode() {
    and never while a run (OptimHire's or the CSV queue) is going. */
 const ASSIST_KEYS = ["ohAutoTrigger", "ohWdEngineOff", "ohAutomationDisabled", "isAutoProcessStartJob", "isManuallyStartJob", "ohJobQueueActive", "ohWdEngineForms"];
 let assistOn = false;
-/* The engine does Apply, the sign-in and the account (sign in, create account, verify, reset);
-   the application's own pages — CV, My Information, My Experience, questions, disclosures,
-   Review — are OptimHire's original Workday autofill's. ohWdEngineForms: true in storage gives
-   them back to the engine (the old way). */
-let engineForms = false;
+/* In a run (OptimHire's, the CSV queue's, or one you started) the engine does the whole
+   application: Apply, the sign-in and the account, then every form page to Submit. In storage:
+     ohWdEngineForms: false  the form pages go back to OptimHire's original Workday autofill
+     ohWdEngineForms: true   (set by hand) the engine also fills pages you open yourself, outside
+                             a run, and submits from Review after a 5 s countdown. Never the default. */
+let engineForms = true;
 /* You click Workday's own Apply: the engine carries on at once through "how to apply", sign-in and
-   create account, then hands the application to OptimHire's filler. */
+   create account, then fills the application and stops on Review for you. */
 let acctAssistOn = false;
 function readAssist() {
   ST.get(ASSIST_KEYS).then((d) => {
     const running = !!(d.isAutoProcessStartJob || d.isManuallyStartJob || d.ohJobQueueActive);
-    engineForms = d.ohWdEngineForms === true;
+    engineForms = d.ohWdEngineForms !== false && d.ohWdEngineOff !== true;
     const allowed = d.ohAutoTrigger !== false && d.ohWdEngineOff !== true && d.ohAutomationDisabled !== true && !running;
-    assistOn = engineForms && allowed;
-    acctAssistOn = !engineForms && allowed;
+    assistOn = d.ohWdEngineForms === true && allowed;
+    acctAssistOn = d.ohWdEngineForms !== true && allowed;
   }, () => {});
 }
 /* This tab's application had nothing from OptimHire to hand over: the engine fills it (handOff). */
 const SELF_FILL_KEY = "ohWdSelfFill";
 function selfFill(): boolean {
   try { return sessionStorage.getItem(SELF_FILL_KEY) === "1"; } catch { return false; }
+}
+/** The engine is on this application (a run here, or assist): not a page you or another filler fill. */
+function engineDrives(): boolean {
+  return assistOn || !!readMode();
 }
 /** An application page OptimHire's own filler has (not the engine). */
 function formsToOptimHire(): boolean {
@@ -1095,13 +1100,13 @@ if (TOP && isWorkdayHost()) {
     skillsState = "done";
   };
   setInterval(() => {
-    if (engineForms || isActive() || !hasWorkdayApp() || detectPage() !== "myExperience" || !field("skills")) { expSince = 0; return; }
+    if (engineDrives() || isActive() || !hasWorkdayApp() || detectPage() !== "myExperience" || !field("skills")) { expSince = 0; return; }
     const key = `${location.pathname}|${activeStepName()}`;
     if (key !== skillsKey) { skillsKey = key; skillsState = ""; expSince = Date.now(); }
     if (!skillsState && Date.now() - expSince > 8000) void runSkills();
   }, 1000);
   document.addEventListener("click", (ev) => {
-    if (engineForms || skillsState === "done" || !(ev.target instanceof Element)) return;
+    if (engineDrives() || skillsState === "done" || !(ev.target instanceof Element)) return;
     const btn = nextButton();
     if (!btn || !btn.contains(ev.target) || detectPage() !== "myExperience" || !field("skills")) return;
     ev.preventDefault();
@@ -1187,7 +1192,7 @@ if (TOP && isWorkdayHost()) {
     }
     errSince = 0;
 
-    if (engineForms || selfFill() || !hasWorkdayApp()) { flagSince = 0; return; }
+    if (engineDrives() || selfFill() || !hasWorkdayApp()) { flagSince = 0; return; }
     const page = detectPage();
     if (page === "review" || !HANDOFF_PAGES.includes(page)) { flagSince = 0; return; }
     const key = `${location.pathname}|${activeStepName()}`;

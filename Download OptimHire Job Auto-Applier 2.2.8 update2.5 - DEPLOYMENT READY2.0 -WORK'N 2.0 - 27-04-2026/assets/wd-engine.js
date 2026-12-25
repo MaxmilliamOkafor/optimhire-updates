@@ -3730,15 +3730,15 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
   }
   var ASSIST_KEYS = ["ohAutoTrigger", "ohWdEngineOff", "ohAutomationDisabled", "isAutoProcessStartJob", "isManuallyStartJob", "ohJobQueueActive", "ohWdEngineForms"];
   var assistOn = false;
-  var engineForms = false;
+  var engineForms = true;
   var acctAssistOn = false;
   function readAssist() {
     ST.get(ASSIST_KEYS).then((d) => {
       const running = !!(d.isAutoProcessStartJob || d.isManuallyStartJob || d.ohJobQueueActive);
-      engineForms = d.ohWdEngineForms === true;
+      engineForms = d.ohWdEngineForms !== false && d.ohWdEngineOff !== true;
       const allowed = d.ohAutoTrigger !== false && d.ohWdEngineOff !== true && d.ohAutomationDisabled !== true && !running;
-      assistOn = engineForms && allowed;
-      acctAssistOn = !engineForms && allowed;
+      assistOn = d.ohWdEngineForms === true && allowed;
+      acctAssistOn = d.ohWdEngineForms !== true && allowed;
     }, () => {
     });
   }
@@ -3749,6 +3749,9 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     } catch {
       return false;
     }
+  }
+  function engineDrives() {
+    return assistOn || !!readMode();
   }
   function formsToOptimHire() {
     return !engineForms && !selfFill() && hasWorkdayApp() && HANDOFF_PAGES.includes(detectPage());
@@ -4747,7 +4750,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       skillsState = "done";
     };
     setInterval(() => {
-      if (engineForms || isActive() || !hasWorkdayApp() || detectPage() !== "myExperience" || !field("skills")) {
+      if (engineDrives() || isActive() || !hasWorkdayApp() || detectPage() !== "myExperience" || !field("skills")) {
         expSince = 0;
         return;
       }
@@ -4760,7 +4763,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       if (!skillsState && Date.now() - expSince > 8e3) void runSkills();
     }, 1e3);
     document.addEventListener("click", (ev) => {
-      if (engineForms || skillsState === "done" || !(ev.target instanceof Element)) return;
+      if (engineDrives() || skillsState === "done" || !(ev.target instanceof Element)) return;
       const btn = nextButton();
       if (!btn || !btn.contains(ev.target) || detectPage() !== "myExperience" || !field("skills")) return;
       ev.preventDefault();
@@ -4857,7 +4860,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         return;
       }
       errSince = 0;
-      if (engineForms || selfFill() || !hasWorkdayApp()) {
+      if (engineDrives() || selfFill() || !hasWorkdayApp()) {
         flagSince = 0;
         return;
       }

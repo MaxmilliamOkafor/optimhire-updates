@@ -11487,9 +11487,9 @@
           LOG(`[Queue Runner] on job: ${job.title || job.url}`);
         }
 
-        /* Workday: the Workday engine does Apply and the sign-in / account; the
-           application pages after that are filled here like any other ATS
-           (formsToOptimHire). Its result, when it ran to the end, is read here. */
+        /* Workday: the Workday engine does the whole application. With
+           ohWdEngineForms: false the pages after the sign-in are filled here
+           like any other ATS (formsToOptimHire). Its result, when it ran to the end, is read here. */
         const wde = window.__ohWdEngine;
         if (wde && wde.isWorkday && wde.isWorkday() && !(wde.formsToOptimHire && wde.formsToOptimHire())) {
           const r = wde.queueResult(job.id);
