@@ -164,6 +164,10 @@ const READ=()=>{
   let sw=ctx.serviceWorkers()[0]; if(!sw) sw=await ctx.waitForEvent('serviceworker'); const id=sw.url().split('/')[2];
   const qm=await ctx.newPage(); await qm.goto(`chrome-extension://${id}/tabs/jobQueue.html`); await sleep(1500);
   const set=o=>qm.evaluate(o=>new Promise(r=>chrome.storage.local.set(o,r)),o);
+  // OptimHire empties its storage once, on install. On a busy machine that came after the first
+  // form's details were set, and that form stayed empty: wait for it (a marker disappears).
+  await set({__installing:1});
+  for(let i=0;i<40&&await qm.evaluate(()=>new Promise(r=>chrome.storage.local.get('__installing',x=>r(!!x.__installing))));i++) await sleep(500);
   const summary=[];
   const mine=SITES.filter(s=>!ONLY||s.name.toLowerCase().includes(ONLY.toLowerCase())).filter((_,i)=>i%SHARDS===SHARD);
   for(const s of mine){

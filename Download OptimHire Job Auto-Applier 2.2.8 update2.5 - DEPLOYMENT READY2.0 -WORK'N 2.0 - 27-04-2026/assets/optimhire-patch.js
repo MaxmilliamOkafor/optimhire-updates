@@ -3185,7 +3185,7 @@
     function tryClickContinueWithFree() {
       const btns = document.querySelectorAll('button, [role="button"], a');
       for (const b of btns) {
-        if (!b || b.disabled) continue;
+        if (!b || b.disabled || !/continue/i.test(b.textContent || '')) continue;
         const r = b.getBoundingClientRect();
         if (r.width === 0 || r.height === 0) continue;
         const t = ((b.innerText || b.textContent || '') + '').replace(/\s+/g,' ').trim();
@@ -3195,16 +3195,6 @@
         }
       }
       return false;
-    }
-
-    function ownText(el) {
-      if (!el) return '';
-      let s = '';
-      for (let i = 0; i < el.childNodes.length; i++) {
-        const n = el.childNodes[i];
-        if (n.nodeType === 3) s += n.nodeValue;
-      }
-      return s;
     }
 
     function pickAncestor(el) {
@@ -3224,59 +3214,51 @@
       return node;
     }
 
+    /* One pass over the page, each text read once. (It used to read the text of every
+       element with everything inside it, up to three times a second: slow on the job list, some
+       28,000 elements.) What is hidden is left out, so
+       the same prompt is not hidden again and again. */
+    const HIDE_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'P', 'LI', 'SPAN', 'DIV', 'A', 'BUTTON']);
+    const HIDE_QUICK = /credit|refer|earn|commission|friend|limited|manual|premium|upgrade|cover letter|automated|this resume/i;
+    const hasPattern = t => { for (let j = 0; j < HIDE_PATTERNS.length; j++) if (t.indexOf(HIDE_PATTERNS[j]) !== -1) return true; return false; };
     function tick() {
       try {
-        const nodes = document.querySelectorAll('h1,h2,h3,h4,p,li,span,div,a,button');
-        for (let i = 0; i < nodes.length; i++) {
-          const el = nodes[i];
-          if (!el || (el.dataset && el.dataset.ohHidden === '1')) continue;
-          let matched = false;
-          /* Pass 1: ownText (direct text nodes) — fast, precise for plain labels */
-          /* Pass 1: ownText — fastest, catches plain labels */
-          const t = ownText(el).trim();
-          if (t && t.length <= 250) {
-            for (let j = 0; j < HIDE_PATTERNS.length; j++) {
-              if (t.indexOf(HIDE_PATTERNS[j]) !== -1) {
-                const target = pickAncestor(el);
-                if (target) {
-                  target.style.setProperty('display', 'none', 'important');
-                  if (target.dataset) target.dataset.ohHidden = '1';
-                }
-                matched = true;
-                break;
-              }
-            }
+        const found = [], credits = [];
+        let order = 0;
+        /* The text inside el, or null once it is too long to be one of the prompts. */
+        const read = el => {
+          const tag = el.tagName;
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return '';
+          if (el.dataset && el.dataset.ohHidden === '1') return '';
+          const at = order++;
+          let own = '', all = '', long = false;
+          for (let n = el.firstChild; n; n = n.nextSibling) {
+            if (n.nodeType === 3) { own += n.nodeValue; if (!long) all += n.nodeValue; }
+            else if (n.nodeType === 1) { const t = read(n); if (t === null) long = true; else if (!long) all += t; }
           }
-          if (matched) continue;
-          /* Pass 2: textContent — catches "Get [20] Auto-fill Credits"
-             style strings where the variable parts are in child spans.
-             Constrained to leaf-ish containers so we never match the
-             whole page. */
-          /* Pass 2: textContent for elements that wrap variable
-             text (numbers, plan name) in child spans. Constrained
-             to small leaf-ish containers so we never match a huge
-             ancestor that happens to contain a pattern. */
-          const tc = (el.textContent || '').replace(/\s+/g, ' ').trim();
-          if (!tc || tc.length > 350) continue;
-          const childElems = el.children ? el.children.length : 0;
-          if (childElems > 3 && el.tagName !== 'LI' && el.tagName !== 'P') continue;
-          for (let k = 0; k < HIDE_PATTERNS.length; k++) {
-            if (tc.indexOf(HIDE_PATTERNS[k]) !== -1) {
-              const target = pickAncestor(el);
-              if (target) {
-                target.style.setProperty('display', 'none', 'important');
-                if (target.dataset) target.dataset.ohHidden = '1';
-              }
-              break;
-            }
+          let flat = '';
+          if (!long && all.length > 350) { all = all.replace(/\s+/g, ' '); if (all.length > 352) long = true; }
+          if (!long && HIDE_QUICK.test(all)) flat = all.replace(/\s+/g, ' ').trim();
+          if (HIDE_TAGS.has(tag)) {
+            const t = HIDE_QUICK.test(own) ? own.trim() : '';
+            const few = el.childElementCount <= 3 || tag === 'LI' || tag === 'P';
+            if ((t && t.length <= 250 && hasPattern(t)) || (!long && few && flat && hasPattern(flat))) found.push([at, el]);
+            if (/credit/i.test(t) && (tag === 'SPAN' || tag === 'DIV' || tag === 'P')) credits.push([el, t]);
           }
+          return long ? null : all;
+        };
+        read(document.body);
+        found.sort((a, b) => a[0] - b[0]);            // the outer one first, as on the page
+        for (const [, el] of found) {
+          if (el.closest('[data-oh-hidden="1"]')) continue;
+          const target = pickAncestor(el);
+          if (!target) continue;
+          target.style.setProperty('display', 'none', 'important');
+          if (target.dataset) target.dataset.ohHidden = '1';
         }
         /* Replace credit counter "N Credits available" with "∞" */
-        const cnodes = document.querySelectorAll('span,div,p');
-        for (let k = 0; k < cnodes.length; k++) {
-          const c = cnodes[k];
-          if (!c || (c.dataset && c.dataset.ohCredit === '1')) continue;
-          const ct = ownText(c).trim();
+        for (const [c, ct] of credits) {
+          if (c.dataset && c.dataset.ohCredit === '1') continue;
           if (/^\d+\s+Credits?\s+available$/i.test(ct) ||
               /^\d+\s+Auto-fill\s+Credits?(\s+left.*)?$/i.test(ct) ||
               /^\d+\s+Credits?\s+left$/i.test(ct)) {
@@ -3334,7 +3316,7 @@
     function clickContinueFree() {
       const btns = document.querySelectorAll('button,[role="button"],a');
       for (const b of btns) {
-        if (!b) continue;
+        if (!b || !/continue/i.test(b.textContent || '')) continue;
         const r = b.getBoundingClientRect();
         if (r.width === 0 || r.height === 0) continue;
         const t = ((b.innerText || b.textContent || '') + '').replace(/\s+/g, ' ').trim();
