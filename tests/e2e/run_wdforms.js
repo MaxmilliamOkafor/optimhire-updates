@@ -63,14 +63,16 @@ const EN='/en-US/External/job/London/Senior-Software-Engineer_R-12345', DE='/de-
     else await qm.evaluate(async h=>{const [t]=await chrome.tabs.query({url:'https://'+h+'/*'}); chrome.tabs.sendMessage(t.id,{type:'OH_AUTOFILL_THIS_PAGE',submit:true},()=>void chrome.runtime.lastError);},HOSTS[name]);
     let m=null, last='', still=0;
     const keep={};                                // each step's data as it stood when it was left
-    for(let i=0;i<(+process.env.WD_MAX||150);i++){
-      await sleep(1000);
-      m=await page.evaluate(()=>JSON.parse(JSON.stringify(window.__mock||null))).catch(()=>null);
-      if(!m) continue;
+    const k=via&&via.opens?5:1;                    // the queue closes its tab right after Submit: look more often
+    for(let i=0;i<(+process.env.WD_MAX||150)*k;i++){
+      await sleep(1000/k);
+      const seen=await page.evaluate(()=>JSON.parse(JSON.stringify(window.__mock||null))).catch(()=>null);
+      if(!seen){ if(page.isClosed()) break; continue; }
+      m=seen;
       keep[m.route+':'+m.step]=m;
       if(m.route==='submitted') break;
       const now=JSON.stringify(m)+await page.evaluate(()=>document.body.innerText.length).catch(()=>0);
-      still=now===last?still+1:0; last=now; if(still>20||(still>3&&/WD-Engine\] (paused|error)/.test(log.slice(-1)[0]||''))) break;
+      still=now===last?still+1:0; last=now; if(still>20*k||(still>3*k&&/WD-Engine\] (paused|error)/.test(log.slice(-1)[0]||''))) break;
     }
     const accounts=await page.evaluate(()=>localStorage.getItem('accounts')||'').catch(()=>''), start=await page.evaluate(()=>localStorage.getItem('startChoice')||'').catch(()=>'');
     const body=await page.evaluate(()=>document.body.innerText.slice(-700)).catch(()=>'');

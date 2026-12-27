@@ -23,6 +23,8 @@ export interface EngineHooks {
   masterCv?: () => Promise<StoredDoc | undefined>;
   /** Click Submit on Review instead of stopping there. */
   autoSubmit?: () => boolean;
+  /** Resolves once the run may carry on (the user pressed Pause: it waits for Resume). */
+  hold?: () => Promise<void>;
   /** false = fill the page on screen and stop: never press Next, Apply or sign in (you drive). */
   advance?: () => boolean;
   /** true = leave fields that already hold a value (what you typed, or Workday read from the CV). */

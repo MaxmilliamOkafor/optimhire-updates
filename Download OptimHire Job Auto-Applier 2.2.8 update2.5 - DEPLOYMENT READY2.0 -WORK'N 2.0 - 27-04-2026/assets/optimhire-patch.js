@@ -292,8 +292,25 @@
     return false;
   }
 
+  /* OptimHire 2.11.10's batch runs (the jobs you tick on optimhire.com): Pause holds
+     the run, and in "review" mode you press Submit yourself. Paused: nothing of ours
+     fills, clicks, submits or skips. Review: we fill, never submit and never skip. */
+  function runPaused(d) { return !!d && d.isAutoApplyPaused === true && !!(d.isAutoProcessStartJob || d.isManuallyStartJob); }
+  function runInReview(d) {
+    const b = d && d.autoApplyBatch;
+    return !!(b && b.batch_id && b.mode === 'review' && d.isAutoProcessStartJob);
+  }
+  const RUN_STATE_KEYS = ['isAutoApplyPaused', 'autoApplyBatch', 'isAutoProcessStartJob', 'isManuallyStartJob'];
+  const _runState = { paused: false, review: false };
+  try {
+    const readRun = () => ST.get(RUN_STATE_KEYS).then(d => { _runState.paused = runPaused(d); _runState.review = runInReview(d); }, () => {});
+    readRun();
+    chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && RUN_STATE_KEYS.some(k => c[k])) readRun(); });
+  } catch (_) {}
+
   function mayAutomate(d) {
     if (!d) return false;
+    if (runPaused(d)) return false;                             // you pressed Pause
     if (d.ohAutomationDisabled === true) return false;          // master OFF
     if (notTheJobTab(d)) return false;                          // another tab is the job tab
     if (isPageAutofillJob(d)) return false;                     // you review and submit this one
@@ -309,7 +326,7 @@
     }
     return false;
   }
-  const AUTOMATION_KEYS = ['autoApplyState', 'isAutoProcessStartJob', 'isManuallyStartJob', 'ohJobQueueActive',
+  const AUTOMATION_KEYS = ['isAutoApplyPaused', 'autoApplyBatch', 'autoApplyState', 'isAutoProcessStartJob', 'isManuallyStartJob', 'ohJobQueueActive',
                            'ohAutoApplyEngaged', 'ohAutoApplyEngagedTs', 'ohAutomationDisabled', 'ohJobTab',
                            'pageAutofillApplicationId', 'complexFormData', 'manualApplicationDetail'];
 
@@ -1209,7 +1226,7 @@
          terminal-submit (T43) bails on its very first line when
          automation is inactive, the run sat on "Review and submit the
          form" waiting for a human click. */
-      const active = (!!csvActiveJobId || isRunning || mayAutomate(d)) && !notTheJobTab(d) &&
+      const active = (!!csvActiveJobId || isRunning || mayAutomate(d)) && !runPaused(d) && !notTheJobTab(d) &&
                      !isPageAutofillJob(d);   // a job you autofilled by hand: you submit it
       _automationCache = { active, ts: Date.now() };
       return active;
@@ -1299,7 +1316,8 @@
      and goes back to it); the one-job-at-a-time mode takes a skip flag. */
   async function sendOptimHireSkip(reason) {
     try {
-      const d = await ST.get(['autoApplyState', 'isAutoProcessStartJob', 'isManuallyStartJob', 'isSingleManualApplication']);
+      const d = await ST.get(['autoApplyState', 'isAutoProcessStartJob', 'isManuallyStartJob', 'isSingleManualApplication', 'isAutoApplyPaused', 'autoApplyBatch']);
+      if (runPaused(d) || runInReview(d)) { LOG(`not skipped (${runPaused(d) ? 'the run is paused' : 'you are reviewing this job'}): ${reason || ''}`); return; }
       const st = d.autoApplyState;
       const msg = (d.isManuallyStartJob && !d.isSingleManualApplication && !(st && st.isActive))
         ? { action: 'OPEN_MANUAL_APPLICATION', isSkipped: true, error: { reason: 'auto_' + (reason || 'skip') } }
@@ -1434,7 +1452,7 @@
      wanted filled in. Cleared by "+ submit" or by navigating away. */
   let _noAutoSubmitUrl = '';
   function autoSubmitBlockedHere() {
-    return (!!_noAutoSubmitUrl && _noAutoSubmitUrl === location.href) || captchaWaiting();
+    return _runState.paused || _runState.review || (!!_noAutoSubmitUrl && _noAutoSubmitUrl === location.href) || captchaWaiting();
   }
   /* A typed CAPTCHA (an image of letters to copy: ZohoRecruit's careers forms, older
      portals) still empty: Submit would only bounce, so the form is left for you. */
@@ -1656,6 +1674,9 @@
           try { await answerComboDropdowns(document, await getProfile()); } catch (_) {}
         } catch (_) {} finally { _fillActive = false; }
         if (typeof rescueLocationNow === 'function') { try { await rescueLocationNow(); } catch (_) {} }
+        /* Paused mid-rescue: wait for Resume. Review mode: filled, Submit is yours. */
+        while (_runState.paused) await sleep(500);
+        if (_runState.review) { LOG('Rescue: review mode, the form is filled and Submit is yours'); break; }
         const hit = typeof findAnySubmitButton === 'function' ? findAnySubmitButton() : null;
         if (!hit) { LOG('Rescue: no submit button to press'); break; }
         /* The submit may load a new page — leave a note for it. */
@@ -3438,6 +3459,14 @@
     merged.street      = pick('street', 'street_address', 'address_line1', 'address1');
     merged.current_title   = pick('current_title', 'currentTitle', 'job_title', 'jobTitle', 'title', 'position');
     merged.current_company = pick('current_company', 'currentCompany', 'company', 'employer', 'organization');
+    /* OptimHire keeps no employer of yours at all, so "Current or most recent company?"
+       went out as "N/A". Your CV has it: the current job, else the latest one. */
+    {
+      const jobs = data.ohCvProfile && data.ohCvProfile.profile && data.ohCvProfile.profile.work;
+      const now = Array.isArray(jobs) && jobs.length ? (jobs.find(w => w && w.current) || jobs[0]) : null;
+      if (now && !merged.current_company && now.company) merged.current_company = String(now.company).trim();
+      if (now && !merged.current_title && now.title) merged.current_title = String(now.title).trim();
+    }
     merged.expected_salary = pick('expected_salary', 'expectedSalary', 'desired_salary', 'salary');
     merged.years_experience = pick('years_experience', 'yearsExperience', 'years_of_experience', 'experience_years');
     merged.cover_letter    = pick('cover_letter', 'coverLetter', 'cover_letter_body');
@@ -5452,6 +5481,31 @@
     return (await tailoredResumeFile(url, filename)) || rawResumeFile(url, filename);
   }
 
+  /* Your CV read once (kept for next time, read again when your CV on OptimHire changes),
+     when this form asks for something only the CV has: your employer or job title. */
+  const ASKS_EMPLOYER_RE = /\b(current|most recent|latest|present|last|your)\b[^?\n]{0,30}\b(company|employer|organi[sz]ation|job title|title|role|position)\b/i;
+  let _cvRead = null;
+  function ensureCvProfile() {
+    return _cvRead || (_cvRead = (async () => {
+      const d = await ST.get(['ohCvProfile', 'candidateDetails', 'ohWdSeeker']);
+      const parse = v => { if (typeof v !== 'string') return v || {}; try { return JSON.parse(v) || {}; } catch (_) { return {}; } };
+      let list = parse(d.candidateDetails).developer_resume_object;
+      if (typeof list === 'string') { try { list = JSON.parse(list); } catch (_) { list = []; } }
+      list = Array.isArray(list) ? list : [];
+      const main = list.find(r => r && String(r.is_primary) === '1') || list[0];
+      const url = String((main && main.resume_url) || parse(d.ohWdSeeker).resume || '');
+      const have = d.ohCvProfile && d.ohCvProfile.profile && Array.isArray(d.ohCvProfile.profile.work) && d.ohCvProfile.profile.work.length;
+      if (!/^https?:/i.test(url) || (have && d.ohCvProfile.url === url)) return;
+      const lib = await cvLib(), own = lib && await rawResumeFile(url, 'resume.pdf');
+      const r = own && await lib.read(await fileBase64(own), own.type).catch(() => null);
+      const cv = r && r.profile;
+      if (cv && Array.isArray(cv.work) && cv.work.length) {
+        await ST.set({ ohCvProfile: { url, at: Date.now(), roles: cv.work.length, profile: cv } });
+        LOG(`Read your CV: ${cv.work.length} role(s)`);
+      }
+    })().catch(() => {}));
+  }
+
   /* Upload boxes that READ the CV to fill the form for you — Ashby's "Autofill from resume",
      SmartRecruiters' "apply with resume", "Import resume from…": the CV never goes there (the
      site would overwrite the filled form with what it read). The box's own words and those of
@@ -6902,6 +6956,7 @@
           /* Never "N/A" in a name / contact / address / link box — that is
              a wrong answer, not a neutral one; such a box is left for you. */
           else if (CONTACT_LABEL_RE.test(lbl)) val = '';
+          else if (ASKS_EMPLOYER_RE.test(lbl) || /^\W*(company|employer|organi[sz]ation|job title)\W*$/i.test(lbl)) val = '';
           /* Neutral filler. This used to be p.first_name, which answered an
              arbitrary required question ("Describe a project you're proud
              of") with the applicant's first name. */
@@ -9543,9 +9598,9 @@
     if (!date || isNaN(date)) return;
     const age = Date.now() - date.getTime();
     let text = '', color = '';
-    if      (age < 30 * 60_000)    { text = '🔥 Just Posted';   color = '#ef4444'; }
-    else if (age < 86_400_000)     { text = '✨ Fresh (< 24h)'; color = '#22c55e'; }
-    else if (age < 3 * 86_400_000) { text = '📅 Recent (< 3d)'; color = '#3b82f6'; }
+    if      (age < 30 * 60_000)    { text = 'Just posted';   color = '#0b7a4b'; }
+    else if (age < 86_400_000)     { text = 'Posted today'; color = '#2563eb'; }
+    else if (age < 3 * 86_400_000) { text = 'Last 3 days'; color = '#5f6b7e'; }
     else return;
     const badge = document.createElement('span');
     badge.className = 'oh-fresh';
@@ -9937,6 +9992,8 @@
   /* ── Shared ATS dispatch helper ─────────────────────────── */
   async function runAtsAutofill() {
     if (wdEngineOwns()) return;
+    /* You pressed Pause: this form is filled once you press Resume. */
+    while (_runState.paused && !_manualFillRunning) await sleep(500);
     // v6.1: bail out cleanly if a Cloudflare bot-challenge is showing,
     // so we don't trip a refresh loop while it's in progress.
     if (isCloudflareChallenge()) {
@@ -9955,6 +10012,7 @@
       // T26: Dismiss cookie banners before filling so buttons aren't obscured
       dismissCookieBanner();
       await waitForFormStable(2000);
+      if (ASKS_EMPLOYER_RE.test((document.body && document.body.innerText) || '')) await Promise.race([ensureCvProfile(), sleep(12000)]);
 
       // T33: If this is an "Apply on company site" page with no form inputs,
       // broadcast failure so the queue advances instead of watching for 100s.
@@ -10517,28 +10575,32 @@
       banner.setAttribute('aria-live', 'polite');
       banner.style.cssText = `
         position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;
-        max-width:min(92vw,440px);box-sizing:border-box;padding:8px 16px;border-radius:999px;
-        font:600 12.5px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
-        color:#fff;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-        transition:background .25s ease,opacity .25s ease;pointer-events:none;
-        box-shadow:0 6px 20px rgba(15,23,42,.28);
+        max-width:min(92vw,440px);box-sizing:border-box;padding:9px 16px 9px 14px;border-radius:999px;
+        display:flex;align-items:center;gap:9px;background:#fff;border:1px solid #e3e8ef;
+        font:500 12.5px/1.35 Lexend,Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+        color:#1b2433;white-space:nowrap;overflow:hidden;pointer-events:none;
+        box-shadow:0 6px 20px rgba(27,36,51,.16);
       `;
       (document.body || document.documentElement).appendChild(banner);
     }
     const name = atsName || CURRENT_ATS || 'this';
+    const show = (text, dot) => {
+      const d = document.createElement('span'), t = document.createElement('span');
+      d.style.cssText = `flex:none;width:8px;height:8px;border-radius:50%;background:${dot}`;
+      t.style.cssText = 'overflow:hidden;text-overflow:ellipsis';
+      t.textContent = text;
+      banner.replaceChildren(d, t);
+    };
     clearTimeout(banner._ohHide);
     const hideIn = ms => { banner._ohHide = setTimeout(() => { if (banner.parentNode) banner.remove(); }, ms); };
     if (status === 'detecting') {
-      banner.textContent = `OptimHire: ${name} form found, starting autofill`;
-      banner.style.background = '#4338ca';
+      show(`OptimHire: ${name} form found, starting autofill`, '#2563eb');
       hideIn(60000);
     } else if (status === 'filling') {
-      banner.textContent = `OptimHire: filling the ${name} form`;
-      banner.style.background = '#4338ca';
+      show(`OptimHire: filling the ${name} form`, '#2563eb');
       hideIn(60000);
     } else if (status === 'done') {
-      banner.textContent = 'OptimHire: autofill complete';
-      banner.style.background = '#047857';
+      show('OptimHire: autofill complete', '#0b7a4b');
       hideIn(4000);
     }
   }
@@ -10904,126 +10966,58 @@
       const style = document.createElement('style');
       style.textContent = `
         *{box-sizing:border-box;margin:0;padding:0}
-        :host{all:initial;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+        :host{all:initial}
         .overlay{
-          width:340px;background:linear-gradient(135deg,#1a1e2e,#141826);
-          border:1px solid rgba(99,102,241,.3);border-radius:14px;
-          box-shadow:0 8px 32px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.05);
-          color:#e2e8f0;font-size:13px;overflow:hidden;
-          transition:width .3s ease,height .3s ease;
-          user-select:none;
+          width:320px;background:#fff;border:1px solid #e3e8ef;border-radius:14px;overflow:hidden;
+          box-shadow:0 12px 32px rgba(27,36,51,.18);user-select:none;
+          font:400 12.5px/1.45 Lexend,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#1b2433;
         }
+        button{font:inherit;color:inherit;cursor:pointer}
+        button:focus-visible{outline:0;box-shadow:0 0 0 3px rgba(37,99,235,.22)}
         .overlay.minimized .ov-body{display:none}
-        .overlay.minimized{width:auto;border-radius:12px}
+        .overlay.minimized{width:auto}
 
         /* Header / drag handle */
-        .ov-header{
-          display:flex;align-items:center;justify-content:space-between;
-          padding:12px 14px;cursor:move;
-          background:linear-gradient(135deg,rgba(99,102,241,.15),rgba(139,92,246,.15));
-          border-bottom:1px solid rgba(99,102,241,.2);
-        }
+        .ov-header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 10px 10px 14px;cursor:move;border-bottom:1px solid #e3e8ef}
+        .overlay.minimized .ov-header{border-bottom:0}
         .ov-header-left{display:flex;align-items:center;gap:8px}
-        .ov-pulse{
-          width:8px;height:8px;border-radius:50%;background:#4ade80;flex-shrink:0;
-          animation:ovPulse 1.5s ease-in-out infinite;
-        }
-        .ov-pulse.paused{background:#fbbf24;animation:none}
-        .ov-pulse.done{background:#22c55e;animation:none}
-        @keyframes ovPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.7)}}
-        .ov-title{font-size:12px;font-weight:700;letter-spacing:.03em;color:#c7d2fe}
-        .ov-header-btns{display:flex;gap:4px}
-        .ov-header-btns button{
-          background:none;border:none;color:#94a3b8;cursor:pointer;
-          width:24px;height:24px;display:flex;align-items:center;justify-content:center;
-          border-radius:6px;font-size:14px;transition:all .15s;
-        }
-        .ov-header-btns button:hover{background:rgba(255,255,255,.1);color:#e2e8f0}
-
-        /* Mini badge when minimized */
-        .ov-mini-badge{
-          display:none;padding:2px 10px;font-size:12px;font-weight:700;
-          color:#c7d2fe;white-space:nowrap;
-        }
+        .ov-pulse{width:8px;height:8px;border-radius:50%;background:#0b7a4b;flex-shrink:0}
+        .ov-pulse.paused{background:#e08a0b}
+        .ov-title{font-size:13px;font-weight:600}
+        .ov-header-btns{display:flex;gap:2px}
+        .ov-header-btns button{background:none;border:0;color:#5f6b7e;width:28px;height:28px;display:grid;place-items:center;border-radius:8px}
+        .ov-header-btns button:hover{background:#f1f4f8;color:#1b2433}
+        .ov-mini-badge{display:none;font-weight:500;color:#5f6b7e;white-space:nowrap}
         .overlay.minimized .ov-mini-badge{display:inline}
 
-        /* Body */
         .ov-body{padding:14px}
+        .ov-counter{font-size:15px;font-weight:600}
+        .ov-progress-track{height:6px;background:#e9edf3;border-radius:3px;margin:8px 0 12px;overflow:hidden}
+        .ov-progress-fill{height:100%;border-radius:3px;transition:width .4s ease;background:#2563eb}
+        .ov-job-label{font-size:11.5px;color:#5f6b7e}
+        .ov-job-url{word-break:break-all;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+        .ov-status{margin:10px 0 12px;display:flex;align-items:center;gap:8px;color:#5f6b7e}
+        .ov-status-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;background:#0b7a4b}
+        .ov-status-dot.failed{background:#c02a37}
+        .ov-status-dot.paused{background:#e08a0b}
+        .ov-stats{display:flex;margin-bottom:12px;border:1px solid #e3e8ef;border-radius:10px}
+        .ov-stat{flex:1;padding:8px 12px}
+        .ov-stat+.ov-stat{border-left:1px solid #e3e8ef}
+        .ov-stat-val{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+        .ov-stat-val.s-done{color:#0b7a4b}
+        .ov-stat-val.s-fail{color:#c02a37}
+        .ov-stat-val.s-skip{color:#a15c07}
+        .ov-stat-lbl{font-size:11.5px;color:#5f6b7e}
 
-        /* Job counter */
-        .ov-counter{
-          font-size:20px;font-weight:800;text-align:center;margin-bottom:6px;
-          background:linear-gradient(135deg,#818cf8,#a78bfa);
-          -webkit-background-clip:text;-webkit-text-fill-color:transparent;
-          background-clip:text;
-        }
-        .ov-subtitle{font-size:11px;color:#64748b;text-align:center;margin-bottom:12px}
+        .ov-controls{display:flex;gap:8px}
+        .ov-btn{flex:1;height:34px;border:1px solid #cbd3df;border-radius:10px;background:#fff;font-weight:500}
+        .ov-btn:hover{background:#f7f9fc;border-color:#aab5c5}
+        .ov-btn-quit{color:#c02a37;border-color:#eab4ba}
+        .ov-btn-quit:hover{background:#fdeef0;border-color:#dd8f98}
 
-        /* Progress bar */
-        .ov-progress-track{
-          height:6px;background:rgba(255,255,255,.08);border-radius:3px;
-          margin-bottom:10px;overflow:hidden;
-        }
-        .ov-progress-fill{
-          height:100%;border-radius:3px;transition:width .5s ease;
-          background:linear-gradient(90deg,#6366f1,#8b5cf6);
-        }
-
-        /* Current job */
-        .ov-job{
-          background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);
-          border-radius:8px;padding:8px 10px;margin-bottom:10px;
-        }
-        .ov-job-label{font-size:10px;color:#64748b;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px}
-        .ov-job-url{
-          font-size:12px;color:#93c5fd;word-break:break-all;
-          display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
-        }
-
-        /* Status line */
-        .ov-status{font-size:12px;margin-bottom:12px;display:flex;align-items:center;gap:6px}
-        .ov-status-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0}
-        .ov-status-dot.running{background:#4ade80}
-        .ov-status-dot.success{background:#22c55e}
-        .ov-status-dot.failed{background:#f87171}
-        .ov-status-dot.paused{background:#fbbf24}
-
-        /* Stats row */
-        .ov-stats{display:flex;gap:6px;margin-bottom:12px}
-        .ov-stat{
-          flex:1;text-align:center;padding:6px 4px;
-          background:rgba(255,255,255,.03);border-radius:6px;
-          border:1px solid rgba(255,255,255,.05);
-        }
-        .ov-stat-val{font-size:14px;font-weight:700}
-        .ov-stat-val.s-done{color:#4ade80}
-        .ov-stat-val.s-fail{color:#f87171}
-        .ov-stat-val.s-skip{color:#fbbf24}
-        .ov-stat-lbl{font-size:9px;color:#64748b;text-transform:uppercase;letter-spacing:.04em;margin-top:1px}
-
-        /* Buttons */
-        .ov-controls{display:flex;gap:6px}
-        .ov-btn{
-          flex:1;padding:8px 0;border:none;border-radius:8px;
-          font-size:12px;font-weight:600;cursor:pointer;
-          transition:all .15s;display:flex;align-items:center;justify-content:center;gap:4px;
-        }
-        .ov-btn:active{transform:scale(.96)}
-        .ov-btn-pause{background:rgba(99,102,241,.2);color:#a5b4fc;border:1px solid rgba(99,102,241,.3)}
-        .ov-btn-pause:hover{background:rgba(99,102,241,.35)}
-        .ov-btn-skip{background:rgba(251,191,36,.15);color:#fde68a;border:1px solid rgba(251,191,36,.25)}
-        .ov-btn-skip:hover{background:rgba(251,191,36,.3)}
-        .ov-btn-quit{background:rgba(239,68,68,.15);color:#fca5a5;border:1px solid rgba(239,68,68,.25)}
-        .ov-btn-quit:hover{background:rgba(239,68,68,.3)}
-
-        /* Done state */
-        .ov-done-msg{
-          text-align:center;padding:8px 0;font-size:14px;font-weight:700;
-          color:#4ade80;display:none;
-        }
+        .ov-done-msg{padding:4px 0;font-weight:600;color:#0b7a4b;display:none}
         .overlay.all-done .ov-done-msg{display:block}
-        .overlay.all-done .ov-controls{display:none}
-        .overlay.all-done .ov-status{display:none}
+        .overlay.all-done .ov-controls,.overlay.all-done .ov-status{display:none}
       `;
 
       const container = document.createElement('div');
@@ -11036,16 +11030,15 @@
             <span class="ov-mini-badge"></span>
           </div>
           <div class="ov-header-btns">
-            <button class="ov-minimize" title="Minimize">─</button>
-            <button class="ov-close" title="Stop & Close">✕</button>
+            <button class="ov-minimize" title="Make smaller" aria-label="Make smaller">─</button>
+            <button class="ov-close" title="Stop and close" aria-label="Stop and close">✕</button>
           </div>
         </div>
         <div class="ov-body">
           <div class="ov-counter">Job 0 of 0</div>
-          <div class="ov-subtitle">Auto-applying to job applications</div>
           <div class="ov-progress-track"><div class="ov-progress-fill" style="width:0%"></div></div>
           <div class="ov-job">
-            <div class="ov-job-label">Current Job</div>
+            <div class="ov-job-label">Current job</div>
             <div class="ov-job-url">Waiting...</div>
           </div>
           <div class="ov-status">
@@ -11058,11 +11051,11 @@
             <div class="ov-stat"><div class="ov-stat-val s-skip" data-stat="skipped">0</div><div class="ov-stat-lbl">Skipped</div></div>
           </div>
           <div class="ov-controls">
-            <button class="ov-btn ov-btn-pause">⏸ Pause</button>
-            <button class="ov-btn ov-btn-skip">⏭ Skip</button>
-            <button class="ov-btn ov-btn-quit">⏹ Quit</button>
+            <button class="ov-btn ov-btn-pause">Pause</button>
+            <button class="ov-btn ov-btn-skip">Skip</button>
+            <button class="ov-btn ov-btn-quit">Stop</button>
           </div>
-          <div class="ov-done-msg">All Done!</div>
+          <div class="ov-done-msg">All jobs done</div>
         </div>
       `;
 
@@ -11116,14 +11109,14 @@
         const statusDot = shadow.querySelector('.ov-status-dot');
         if (_isPaused) {
           try { chrome.runtime.sendMessage({ type: 'PAUSE_CSV_QUEUE' }).catch(() => {}); } catch (_) {}
-          btn.textContent = '▶ Resume';
+          btn.textContent = 'Resume';
           pulse.classList.add('paused');
           statusDot.className = 'ov-status-dot paused';
           shadow.querySelector('.ov-status-text').textContent = 'Paused';
           shadow.querySelector('.ov-title').textContent = 'Automation Paused';
         } else {
           try { chrome.runtime.sendMessage({ type: 'RESUME_CSV_QUEUE' }).catch(() => {}); } catch (_) {}
-          btn.textContent = '⏸ Pause';
+          btn.textContent = 'Pause';
           pulse.classList.remove('paused');
           statusDot.className = 'ov-status-dot running';
           shadow.querySelector('.ov-status-text').textContent = 'Filling application form...';
@@ -11169,7 +11162,6 @@
       shadow.querySelector('.ov-counter').textContent = `Job ${currentIdx} of ${total}`;
       const pct = total > 0 ? Math.round(completed / total * 100) : 0;
       shadow.querySelector('.ov-progress-fill').style.width = pct + '%';
-      shadow.querySelector('.ov-subtitle').textContent = `${pct}% complete · ${total - completed} remaining`;
 
       if (runningJob) {
         shadow.querySelector('.ov-job-url').textContent = runningJob.url;
@@ -11240,7 +11232,7 @@
       if (msg.type === 'CSV_QUEUE_PAUSED') {
         _isPaused = true;
         if (shadow) {
-          shadow.querySelector('.ov-btn-pause').textContent = '▶ Resume';
+          shadow.querySelector('.ov-btn-pause').textContent = 'Resume';
           shadow.querySelector('.ov-pulse').classList.add('paused');
           shadow.querySelector('.ov-status-dot').className = 'ov-status-dot paused';
           shadow.querySelector('.ov-status-text').textContent = 'Paused';

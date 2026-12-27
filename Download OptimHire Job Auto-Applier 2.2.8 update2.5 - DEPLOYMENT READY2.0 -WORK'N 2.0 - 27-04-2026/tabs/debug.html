@@ -2,44 +2,50 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>OptimHire Debug Log</title>
+<title>Activity log · OptimHire</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="../assets/logo-128.png">
+<link rel="stylesheet" href="autofillZeroCredits.df89bfed.css">
+<link rel="stylesheet" href="../assets/oh-theme.css">
 <style>
+  /* The side panel's look: assets/oh-theme.css. */
   :root {
-    --bg:  #0f1117;  --bg2: #1a1d27; --bg3: #2d2f3a;
-    --text:#e2e8f0;  --muted:#94a3b8; --border:#2d2f3a;
-    --accent:#6366f1; --success:#4ade80; --warn:#fbbf24;
-    --danger:#ef4444; --info:#38bdf8;
+    --bg: var(--oh-canvas); --bg2: var(--oh-surface); --bg3: var(--oh-raise); --text: var(--oh-text); --muted: var(--oh-muted);
+    --border: var(--oh-line); --accent: var(--oh-blue); --success: var(--oh-ok); --warn: var(--oh-warn); --danger: var(--oh-bad); --info: var(--oh-blue);
   }
+  html { background: var(--bg); }
   * { box-sizing: border-box; }
   body {
-    margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    margin: 0; padding: 0; font-family: var(--oh-font);
     background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.4;
   }
   header {
     position: sticky; top: 0; z-index: 10;
-    background: linear-gradient(180deg, #1a1040, #0f1117f8);
+    background: var(--oh-surface);
     border-bottom: 1px solid var(--border);
     padding: 14px 18px;
   }
   .title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-  h1 { font-size: 18px; font-weight: 600; margin: 0; color: #c4b5fd; }
-  h1 small { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 8px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0; }
+  h1 small { display: block; font-size: 12.5px; color: var(--muted); font-weight: 400; margin-top: 2px; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   button {
-    background: var(--bg3); color: var(--text); border: 1px solid var(--border);
-    padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer;
+    display: inline-flex; align-items: center; height: 34px; background: var(--bg2); color: var(--text); border: 1px solid var(--oh-line-strong);
+    padding: 0 12px; border-radius: 10px; font-size: 12.5px; font-weight: 500; cursor: pointer;
     font-family: inherit;
   }
-  button:hover { background: #3a3d4a; }
-  .btn-primary { background: linear-gradient(135deg, #6366f1, #8b5cf6); border: none; color: #fff; font-weight: 600; }
-  .btn-danger { background: var(--danger); border: none; color: #fff; }
-  .btn-warn { background: var(--warn); border: none; color: #0f1117; }
+  button:hover { background: var(--bg3); border-color: #aab5c5; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-primary:hover { background: var(--oh-blue-dark); border-color: var(--oh-blue-dark); }
+  .btn-danger { color: var(--danger); border-color: #eab4ba; }
+  .btn-danger:hover { background: var(--oh-bad-soft); border-color: #dd8f98; }
   input[type=text], select {
     background: var(--bg2); color: var(--text); border: 1px solid var(--border);
-    padding: 6px 10px; border-radius: 6px; font-size: 12px; font-family: inherit;
+    height: 34px; padding: 0 10px; border-radius: 10px; border-color: var(--oh-line-strong); font-size: 12.5px; font-family: inherit;
     outline: none;
   }
-  input[type=text]:focus, select:focus { border-color: var(--accent); }
+  input[type=text]:focus, select:focus { border-color: var(--accent); box-shadow: var(--oh-ring); }
   input[type=text] { min-width: 240px; }
   label { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
   label input[type=checkbox] { cursor: pointer; }
@@ -53,18 +59,18 @@
   .stat.s-info b { color: var(--info); }
   .stat.s-warn b { color: var(--warn); }
   .stat.s-error b { color: var(--danger); }
-  main { padding: 12px 18px 60px; }
+  main { margin: 16px 18px 60px; background: var(--bg2); border: 1px solid var(--border); border-radius: 12px; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; font-family: ui-monospace, "SF Mono", Consolas, monospace; }
   thead th {
-    position: sticky; top: 138px; background: var(--bg2);
+     background: var(--bg2);
     text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--border);
-    font-weight: 600; color: var(--muted); font-size: 11px; text-transform: uppercase;
+    font-weight: 600; color: var(--muted); font-size: 12px;
   }
-  tbody td { padding: 6px 8px; border-bottom: 1px solid #1f2230; vertical-align: top; word-break: break-word; }
-  tr.lvl-warn td  { background: rgba(251, 191, 36, 0.06); }
-  tr.lvl-error td { background: rgba(239, 68, 68, 0.08); }
+  tbody td { padding: 6px 8px; border-bottom: 1px solid var(--oh-line); vertical-align: top; word-break: break-word; }
+  tr.lvl-warn td  { background: var(--oh-warn-soft); }
+  tr.lvl-error td { background: var(--oh-bad-soft); }
   td.ts  { white-space: nowrap; color: var(--muted); width: 110px; }
-  td.src { color: #c4b5fd; max-width: 160px; }
+  td.src { color: var(--text); max-width: 160px; }
   td.cat { color: var(--info); font-weight: 600; width: 110px; }
   td.lvl { width: 50px; text-transform: uppercase; font-weight: 700; font-size: 10px; }
   tr.lvl-info  td.lvl { color: var(--muted); }
@@ -79,7 +85,7 @@
     margin: 4px 0 0; padding: 6px 8px; background: var(--bg2);
     border: 1px solid var(--border); border-radius: 4px;
     font-size: 11px; white-space: pre-wrap; max-height: 240px; overflow: auto;
-    color: #cbd5e1;
+    color: var(--text);
   }
   .empty {
     text-align: center; padding: 80px 20px; color: var(--muted); font-size: 14px;
@@ -94,31 +100,31 @@
   }
   .audit-bar { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; padding: 8px 12px; border-radius: 8px;
                border: 1px solid var(--border, #2a2f3a); font-size: 12.5px; }
-  .audit-bar.on { border-color: rgba(62,207,142,.5); background: rgba(62,207,142,.08); }
-  .audit-bar.off { border-color: rgba(245,180,74,.45); background: rgba(245,180,74,.07); }
+  .audit-bar.on { border-color: #a9dcc3; background: var(--oh-ok-soft); }
+  .audit-bar.off { border-color: var(--oh-line); background: var(--oh-raise); }
   .audit-bar span { flex: 1; }
   .toast {
     position: fixed; bottom: 50px; right: 18px;
-    background: var(--bg3); border-left: 3px solid var(--success); color: var(--text);
+    background: var(--bg3); border: 1px solid var(--border); color: var(--text);
     padding: 10px 16px; border-radius: 6px; font-size: 12px;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 4px 14px rgba(27, 36, 51, .18);
   }
 </style>
 </head>
 <body>
   <header>
     <div class="title-row">
-      <h1>OptimHire Debug Log <small>Every event from every tab, the side panel and the background.</small></h1>
+      <h1>Activity log <small>Everything the extension did, on every page.</small></h1>
       <div class="actions">
         <label><input type="checkbox" id="toggleEnabled"> Capture</label>
         <label><input type="checkbox" id="togglePaused"> Pause</label>
         <label><input type="checkbox" id="tail" checked> Live tail</label>
         <button id="btnCopy">Copy visible</button>
-        <button id="btnAudit" class="btn-primary" title="One file with everything: every log, each job and its outcome, settings, the details forms get, open tabs (passwords and login tokens removed)">Export full audit</button>
-        <button id="btnExport">Export JSON</button>
-        <button id="btnExportText">Export text</button>
-        <button id="btnSnapshot" class="btn-warn">Diagnostic snapshot</button>
-        <button id="btnClear" class="btn-danger">Clear all</button>
+        <button id="btnAudit" class="btn-primary" title="One file with everything: every log, each job and its outcome, settings, the details forms get, open tabs (passwords and login tokens removed)">Full report</button>
+        <button id="btnExport">JSON</button>
+        <button id="btnExportText">Text</button>
+        <button id="btnSnapshot" >Snapshot</button>
+        <button id="btnClear" class="btn-danger">Clear</button>
       </div>
     </div>
     <div id="auditBar" class="audit-bar"></div>
@@ -142,21 +148,21 @@
           <th>Time</th>
           <th>Source</th>
           <th>Category</th>
-          <th>Lvl</th>
+          <th>Level</th>
           <th>Message / data</th>
         </tr>
       </thead>
       <tbody id="logBody"></tbody>
     </table>
     <div id="emptyState" class="empty hidden">
-      <h2>No debug entries yet</h2>
-      <p>Use the extension — autofill a job, run the queue, or hit any error.<br>
-         Every event will stream in here. Make sure <b>Capture</b> is checked above.</p>
+      <h2>Nothing recorded yet</h2>
+      <p>Autofill a job or run the queue and every step shows up here.<br>
+         Tick <b>Capture</b> above to start.</p>
     </div>
   </main>
   <div class="footer-bar">
     <span id="visCount">0 shown</span>
-    <span id="storeInfo">Ring buffer: max 1500 entries</span>
+    <span id="storeInfo">Keeps the last 1,500 entries</span>
   </div>
   <script src="../assets/oh-persist.js"></script>
   <script src="../assets/oh-audit.js"></script>

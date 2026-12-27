@@ -1,0 +1,24 @@
+/* oh-theme.css: one look for everything this build adds to OptimHire (the side panel's
+   dock, the Queue Manager and the activity log). Colours and font are OptimHire's own. */
+:root {
+  --oh-font: Lexend, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --oh-canvas: #f4f6f9;
+  --oh-surface: #ffffff;
+  --oh-raise: #f7f9fc;
+  --oh-line: #e3e8ef;
+  --oh-line-strong: #cbd3df;
+  --oh-text: #1b2433;
+  --oh-muted: #5f6b7e;
+  --oh-blue: #2563eb;
+  --oh-blue-dark: #1d4ed8;
+  --oh-blue-soft: #eaf1fe;
+  --oh-ok: #0b7a4b;
+  --oh-ok-soft: #e8f6ef;
+  --oh-warn: #a15c07;
+  --oh-warn-soft: #fdf5e6;
+  --oh-bad: #c02a37;
+  --oh-bad-soft: #fdeef0;
+  --oh-off: #c3cbd7;
+  --oh-ring: 0 0 0 3px rgba(37, 99, 235, .22);
+  --oh-shadow: 0 -6px 24px rgba(27, 36, 51, .12);
+}

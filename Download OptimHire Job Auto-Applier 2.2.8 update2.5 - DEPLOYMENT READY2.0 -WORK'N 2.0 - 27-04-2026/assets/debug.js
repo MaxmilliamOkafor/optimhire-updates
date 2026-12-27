@@ -279,11 +279,11 @@
       if (st.on) {
         var mins = Math.ceil(Math.max(0, st.until - Date.now()) / 60e3), h = Math.floor(mins / 60), m = mins % 60;
         t.textContent = 'Recording everything — every tab, the side panel and the background — ' + (h ? h + 'h ' : '') + m + 'm left' +
-                        (st.since ? ' (since ' + new Date(st.since).toLocaleTimeString() + ')' : '') + '. Export full audit when done.';
+                        (st.since ? ' (since ' + new Date(st.since).toLocaleTimeString() + ')' : '') + '. Choose Full report when done.';
         btn.textContent = 'Stop recording';
         btn.addEventListener('click', function () { window.OH_AUDIT.stop(paintAuditBar); });
       } else {
-        t.textContent = 'Not recording. Record everything for 8 hours, reproduce the problem, then Export full audit.';
+        t.textContent = 'Not recording. Record everything for 8 hours, reproduce the problem, then choose Full report.';
         btn.textContent = 'Record everything (8 h)';
         btn.className = 'btn-primary';
         btn.addEventListener('click', function () { window.OH_AUDIT.record(8, paintAuditBar); });

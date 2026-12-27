@@ -141,6 +141,7 @@ type StepResult = "next" | "continue" | "stop";
 async function clickNext(ctx: Ctx): Promise<StepResult> {
   const btn = nextButton();
   if (!btn) throw new NeedsHuman("Couldn't find the Next / Save and Continue button.");
+  await hooks.hold?.(); // [oh]
   if (isSubmitButton(btn)) return "stop";
   const before = `${activeStepName()}|${detectPage()}`;
   // A picker left open eats the press: Save and Continue then only closes the list.
@@ -373,6 +374,7 @@ async function loop(run: RunState) {
   const ctx = await buildCtx(run);
   try {
     for (let iter = 0; iter < 120; iter++) {
+      await hooks.hold?.(); // [oh]
       await waitStable();
       const page = detectPage();
       if (page !== run.page) {
@@ -415,6 +417,7 @@ async function loop(run: RunState) {
 
 /** [oh] Unattended runs: press Submit and wait for Workday's confirmation. */
 async function submitApplication(ctx: Ctx, btn: HTMLElement): Promise<StepResult> {
+  await hooks.hold?.(); // [oh] paused on Review: nothing is sent until Resume
   ctx.log("Submitting the application");
   await humanClick(btn);
   await sleep(500);
@@ -481,6 +484,7 @@ function watchForSubmission() {
     submitWatcher = undefined;
     const run = await getRun(tenantHost());
     if (run) await markSubmitted(run);
+    if (run) hooks.onFinish?.(run, "submitted"); // [oh] you pressed Submit on Review
   }, 1500);
 }
 

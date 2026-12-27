@@ -30,17 +30,17 @@ const site=https.createServer({key:fs.readFileSync(path.join(__dirname,'oh_key.p
   const bar=()=>sp.evaluate(()=>{const b=document.getElementById('oh-autofill-bar'); if(!b) return null; const r=b.getBoundingClientRect();
     return {text:b.innerText.replace(/\s+/g,' '),cls:b.className,top:r.top,h:r.height,w:r.width,bg:getComputedStyle(b).backgroundColor,checked:b.getAttribute('aria-checked')};});
   let b=await bar();
-  check(b&&b.top===0&&b.h>=40&&b.w>=400&&/Autofill ON/.test(b.text)&&b.cls==='on','side panel: a full-width bar at the very top — "Autofill ON" (green)');
+  check(b&&b.top===0&&b.h>=40&&b.w>=400&&/Autofill is on/.test(b.text)&&b.cls==='on','side panel: a full-width bar at the very top — "Autofill is on"');
   // a run is going when you switch off
   await set({isAutoProcessStartJob:true,autoApplyState:{isActive:true,applicationDetails:{copilot_job_id:'R1',source:{apply_now_url:U}}},ohJobQueueActive:true});
   await sp.click('#oh-autofill-bar'); await sleep(2500);
   b=await bar();
-  check(await get('ohAutomationDisabled')===true&&/Autofill OFF/.test(b.text)&&b.cls==='off'&&b.checked==='false','one tap: "Autofill OFF" (red)');
+  check(await get('ohAutomationDisabled')===true&&/Autofill is off/.test(b.text)&&b.cls==='off'&&b.checked==='false','one tap: "Autofill OFF" (red)');
   check(await get('isAutoProcessStartJob')===false&&!(await get('autoApplyState'))&&await get('ohJobQueueActive')===false,'…and the run that was going is stopped (OptimHire\'s own Stop), the CSV queue too');
   let bd=await badge();
   check(bd.text==='OFF'&&/Autofill is OFF/.test(bd.title)&&bd.color[0]>200&&bd.color[1]<60,`toolbar icon: red "OFF" (${bd.text}, rgb ${bd.color.slice(0,3)})`);
   await sleep(5500);
-  check(await sp.evaluate(()=>document.getElementById('oh-qc-master')?.getAttribute('aria-checked'))==='false','the card\'s Automation row shows the same switch, off');
+  check(await sp.evaluate(()=>!document.getElementById('oh-qc-master')&&document.querySelectorAll('#oh-autofill-bar[role=switch]').length===1),'one on/off switch in the panel, not two');
 
   // 2. OptimHire's start requests are refused while off; the panel says why
   const seen=[]; await qm.evaluate(()=>{window.__seen=[]; chrome.runtime.onMessage.addListener(m=>{window.__seen.push(m&&m.type);});});
@@ -68,7 +68,7 @@ const site=https.createServer({key:fs.readFileSync(path.join(__dirname,'oh_key.p
 
   // 4. on again: the same page fills; OptimHire's card shows again
   await sp.click('#oh-autofill-bar'); await sleep(1500);
-  check(await get('ohAutomationDisabled')===false&&/Autofill ON/.test((await bar()).text),'tap again: "Autofill ON"');
+  check(await get('ohAutomationDisabled')===false&&/Autofill is on/.test((await bar()).text),'tap again: "Autofill ON"');
   bd=await badge(); check(bd.text!=='OFF','toolbar icon: OFF gone');
   await set(Object.assign({},engaged,{ohAutoApplyEngagedTs:Date.now()}));
   P=await ctx.newPage(); await P.goto(U);
@@ -78,7 +78,7 @@ const site=https.createServer({key:fs.readFileSync(path.join(__dirname,'oh_key.p
   check(await P.evaluate(()=>getComputedStyle(document.getElementById('optimhire-apply-dialog')).display)!=='none','on: OptimHire\'s pop-ups show again');
   // 5. the toolbar menu / Alt+Shift+O switch (the same function the menu and the shortcut call)
   await sw.evaluate(()=>new Promise(r=>self.ohSetAutomation(true,r))); await sleep(800);
-  check(await get('ohAutomationDisabled')===true&&/Autofill OFF/.test((await bar()).text),'toolbar menu / shortcut: off, and the panel bar follows');
+  check(await get('ohAutomationDisabled')===true&&/Autofill is off/.test((await bar()).text),'toolbar menu / shortcut: off, and the panel bar follows');
   await sw.evaluate(()=>new Promise(r=>self.ohSetAutomation(false,r)));
   console.log(bad?`\n${bad} FAILED`:'\nALL PASS'); await ctx.close(); site.close(); process.exit(bad?1:0);
 })().catch(e=>{console.error(e); process.exit(2);});

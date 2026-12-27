@@ -3119,7 +3119,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     }
     if (ctx.run.createAttempts >= 2) throw new NeedsHuman("Account creation failed twice. Finish it yourself, then click Resume.");
     const email = ctx.profile.personal.email || creds.master?.email || typedEmail();
-    if (!email) throw new NeedsHuman('No e-mail to create the account with: open the side panel → Job Queue card → Applications Account, untick "Use profile email", type your e-mail (it saves when you leave the box), then click Resume.');
+    if (!email) throw new NeedsHuman('No e-mail to create the account with: open the side panel → Settings → Account, untick "Use my profile email", type your e-mail (it saves when you leave the box), then click Resume.');
     let password;
     if (ctx.settings.useMasterPassword && creds.master) {
       password = creds.master.password;
@@ -3192,7 +3192,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     done: "Submitted",
     error: "Error",
     idle: "Stopped",
-    filled: "Page filled — check it, then continue"
+    filled: "Page filled, please check"
     // [oh]
   };
   function renderOverlay(run) {
@@ -3209,26 +3209,27 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       document.body.appendChild(host);
     }
     if (!root) return;
-    const color = { running: "#5bc08b", paused: "#e0a86a", review: "#c79a6a", done: "#5bc08b", error: "#e06a6a", idle: "#8892a8", filled: "#5bc08b" }[run.status];
+    const color = { running: "#2563eb", paused: "#e08a0b", review: "#2563eb", done: "#0b7a4b", error: "#c02a37", idle: "#8a95a6", filled: "#0b7a4b" }[run.status];
     const last = run.log[run.log.length - 1]?.msg ?? "";
     root.innerHTML = `
     <style>
-      .box{font:13px/1.4 system-ui,sans-serif;background:#171a24;color:#e6e9f2;border:1px solid #2a2f40;border-radius:10px;padding:10px 12px;width:300px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
-      .top{display:flex;align-items:center;gap:8px;font-weight:600}
-      .dot{width:8px;height:8px;border-radius:50%;background:${color}}
-      .msg{margin-top:6px;color:#c9cfdd;max-height:72px;overflow:auto}
-      .row{display:flex;gap:6px;margin-top:8px}
-      button{font:inherit;flex:1;background:#0f1115;color:#e6e9f2;border:1px solid #2a2f40;border-radius:6px;padding:4px 8px;cursor:pointer}
-      button.primary{background:#c79a6a;color:#1a1204;border-color:#c79a6a}
-      .x{flex:0;padding:0 6px;background:none;border:0;color:#8892a8}
+      .box{font:400 12.5px/1.45 Lexend,Inter,system-ui,sans-serif;background:#fff;color:#1b2433;border:1px solid #e3e8ef;border-radius:14px;padding:12px 14px;width:310px;box-shadow:0 12px 32px rgba(27,36,51,.18)}
+      .top{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+      .dot{flex:none;width:8px;height:8px;border-radius:50%;background:${color}}
+      .msg{margin-top:4px;color:#5f6b7e;max-height:72px;overflow:auto}
+      .row{display:flex;gap:8px;margin-top:10px}
+      .row:empty{display:none}
+      button{font:inherit;font-weight:500;flex:1;height:32px;background:#fff;color:#1b2433;border:1px solid #cbd3df;border-radius:10px;padding:0 10px;cursor:pointer}
+      button:hover{background:#f7f9fc;border-color:#aab5c5}
+      button:focus-visible{outline:0;box-shadow:0 0 0 3px rgba(37,99,235,.22)}
+      button.primary{background:#2563eb;color:#fff;border-color:#2563eb}
+      button.primary:hover{background:#1d4ed8;border-color:#1d4ed8}
+      .x{flex:none;width:26px;height:26px;padding:0;border:0;color:#5f6b7e}
     </style>
     <div class="box" role="status" aria-live="polite">
-      <div class="top"><span class="dot"></span>Workday autopilot · ${LABELS2[run.status] ?? run.status}<span style="flex:1"></span><button class="x" data-a="hide" aria-label="Hide">✕</button></div>
+      <div class="top"><span class="dot"></span>Workday · ${LABELS2[run.status] ?? run.status}<span style="flex:1"></span><button class="x" data-a="hide" aria-label="Hide">✕</button></div>
       <div class="msg"></div>
-      <div class="row">
-        ${run.status === "paused" || run.status === "error" ? '<button class="primary" data-a="resume">Resume</button>' : ""}
-        ${run.status === "running" ? '<button data-a="stop">Stop</button>' : ""}
-      </div>
+      <div class="row">${run.status === "paused" || run.status === "error" ? '<button class="primary" data-a="resume">Resume</button>' : ""}${run.status === "running" ? '<button data-a="stop">Stop</button>' : ""}</div>
     </div>`;
     const msg = root.querySelector(".msg");
     msg.textContent = run.pauseReason || last;
@@ -3333,6 +3334,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
   async function clickNext(ctx) {
     const btn = nextButton();
     if (!btn) throw new NeedsHuman("Couldn't find the Next / Save and Continue button.");
+    await hooks.hold?.();
     if (isSubmitButton(btn)) return "stop";
     const before = `${activeStepName()}|${detectPage()}`;
     const at = document.activeElement;
@@ -3546,6 +3548,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     const ctx = await buildCtx(run);
     try {
       for (let iter = 0; iter < 120; iter++) {
+        await hooks.hold?.();
         await waitStable();
         const page = detectPage();
         if (page !== run.page) {
@@ -3586,6 +3589,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     }
   }
   async function submitApplication(ctx, btn) {
+    await hooks.hold?.();
     ctx.log("Submitting the application");
     await humanClick(btn);
     await sleep(500);
@@ -3642,6 +3646,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       submitWatcher = void 0;
       const run = await getRun(tenantHost());
       if (run) await markSubmitted(run);
+      if (run) hooks.onFinish?.(run, "submitted");
     }, 1500);
   }
   async function startRun(jobKey) {
@@ -4412,6 +4417,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       settings: async () => mode.assist ? ASSIST_SETTINGS() : SETTINGS,
       masterCv: () => cv ??= fetchCv(cvUrl, profile).catch(() => void 0),
       autoSubmit: () => mode.submit,
+      hold: () => whilePaused(mode),
       ...mode.assist ? { advance: () => false } : {},
       prefetch: (qs) => askOptimHire(qs),
       knockout: (label, options) => {
@@ -4567,8 +4573,28 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (outcome === "review") return "filled, but no Submit button on Review";
     return (run.pauseReason || "").replace(/,?\s*then click Resume\.?/gi, "").replace(/\s+:/, ":").trim();
   }
+  async function whilePaused(mode) {
+    if (!mode.auto) return;
+    let told = false;
+    for (; ; ) {
+      const d = await ST.get(["isAutoApplyPaused", "isAutoProcessStartJob"]).catch(() => ({}));
+      if (d.isAutoApplyPaused !== true || !d.isAutoProcessStartJob) return;
+      if (!told) {
+        told = true;
+        say("paused — waiting for Resume");
+      }
+      await new Promise((r) => setTimeout(r, 500));
+      if (!readMode()) return;
+    }
+  }
   async function finish(mode, run, outcome) {
     if (mode.assist) return;
+    if (mode.review && outcome === "review") {
+      say("review mode: filled, Submit is yours");
+      await remember(run, outcome, mode);
+      send({ type: "COMPLEX_FORM_PROGRESS", progress: 95, message: "Form filled" });
+      return;
+    }
     clearMode();
     if (mode.queue) {
       try {
@@ -4616,10 +4642,11 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     const ad = msg.applicationDetails || {};
     let ci = msg.complexInstructions;
     if (typeof ci === "string") ci = parse(ci);
-    const { pageAutofillApplicationId: pageFill } = await ST.get("pageAutofillApplicationId");
+    const { pageAutofillApplicationId: pageFill, autoApplyBatch: batch } = await ST.get(["pageAutofillApplicationId", "autoApplyBatch"]);
+    const review = !!batch?.batch_id && batch.mode === "review";
     const pageOnly = !!pageFill && String(pageFill) === String(ad.application_id ?? "");
     if (pageOnly) say("page autofill: filling this job and stopping on Review for you");
-    const mode = { auto: true, submit: !pageOnly, startedAt: Date.now(), jobId: String(ad.copilot_job_id || ad.application_id || "") };
+    const mode = { auto: true, submit: !pageOnly && !review, review, startedAt: Date.now(), jobId: String(ad.copilot_job_id || ad.application_id || "") };
     writeMode(mode);
     answerCache.clear();
     for (let i = 0; i < 40 && !hasWorkdayApp(); i++) await new Promise((r) => setTimeout(r, 500));
@@ -4894,11 +4921,11 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       host2.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647";
       const root2 = host2.attachShadow({ mode: "open" });
       root2.innerHTML = `<style>
-      .b{font:13px/1.4 Inter,system-ui,sans-serif;display:flex;align-items:center;gap:12px;padding:12px 14px;background:#12141c;color:#e6e8ef;
-         border:1px solid #262a36;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
-      b{font-weight:600} button{font:600 12.5px/1 inherit;font-family:inherit;height:30px;padding:0 12px;border-radius:8px;cursor:pointer;
-         background:#1a1d27;color:#e6e8ef;border:1px solid #333849} button:hover{background:#20242f}
-      .now{background:#6d5efc;border-color:#6d5efc;color:#fff}</style>
+      .b{font:400 12.5px/1.45 Lexend,Inter,system-ui,sans-serif;display:flex;align-items:center;gap:10px;padding:12px 14px;background:#fff;color:#1b2433;
+         border:1px solid #e3e8ef;border-radius:14px;box-shadow:0 12px 32px rgba(27,36,51,.18)}
+      b{font-weight:600} button{font:inherit;font-weight:500;height:32px;padding:0 12px;border-radius:10px;cursor:pointer;
+         background:#fff;color:#1b2433;border:1px solid #cbd3df} button:hover{background:#f7f9fc}
+      .now{background:#2563eb;border-color:#2563eb;color:#fff} .now:hover{background:#1d4ed8}</style>
       <div class="b" role="status"><span>Submitting your application in <b id="n">${seconds}</b>…</span>
       <button class="now" id="go">Submit now</button><button id="x">Cancel</button></div>`;
       document.body.appendChild(host2);

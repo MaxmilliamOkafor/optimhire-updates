@@ -51,6 +51,7 @@ const CV_KEY = "ohCvProfile";             // roles / education / skills read fro
 interface Mode {
   auto: boolean;        // an OptimHire run: report the result to OptimHire
   submit: boolean;      // press Submit on Review
+  review?: boolean;     // an OptimHire batch in "review" mode: filled, then Submit is yours
   assist?: boolean;     // fill the step on screen only; you press Next
   queue?: boolean;      // a CSV queue job: the result goes back to the queue runner
   startedAt: number;
@@ -756,6 +757,7 @@ async function installHooks(mode: Mode): Promise<void> {
     settings: async () => (mode.assist ? ASSIST_SETTINGS() : SETTINGS),
     masterCv: () => (cv ??= fetchCv(cvUrl, profile).catch(() => undefined)),
     autoSubmit: () => mode.submit,
+    hold: () => whilePaused(mode),
     ...(mode.assist ? { advance: () => false } : {}),
     prefetch: (qs) => askOptimHire(qs),
     knockout: (label, options) => {
@@ -918,8 +920,27 @@ function plainReason(run: RunState, outcome: Outcome): string {
   return (run.pauseReason || "").replace(/,?\s*then click Resume\.?/gi, "").replace(/\s+:/, ":").trim();
 }
 
+/** Pause in OptimHire's panel (2.11.10 batch runs): the run waits here until Resume. */
+async function whilePaused(mode: Mode): Promise<void> {
+  if (!mode.auto) return;
+  let told = false;
+  for (;;) {
+    const d = (await ST.get(["isAutoApplyPaused", "isAutoProcessStartJob"]).catch(() => ({}))) as Any;
+    if (d.isAutoApplyPaused !== true || !d.isAutoProcessStartJob) return;
+    if (!told) { told = true; say("paused — waiting for Resume"); }
+    await new Promise((r) => setTimeout(r, 500));
+    if (!readMode()) return;               // stopped while paused
+  }
+}
+
 async function finish(mode: Mode, run: RunState, outcome: Outcome) {
   if (mode.assist) return;                 // the overlay says what it needs; nothing to report
+  if (mode.review && outcome === "review") {
+    say("review mode: filled, Submit is yours");
+    await remember(run, outcome, mode);
+    send({ type: "COMPLEX_FORM_PROGRESS", progress: 95, message: "Form filled" });
+    return;
+  }
   clearMode();
   if (mode.queue) {
     try {
@@ -965,10 +986,11 @@ async function startFromOptimHire(msg: Any): Promise<void> {
   if (typeof ci === "string") ci = parse(ci);
   // OptimHire 2.10.0's "Autofill Application" button on a job page (pageAutofillApplicationId):
   // a job you picked to fill and check yourself — filled, then left on Review, never submitted.
-  const { pageAutofillApplicationId: pageFill } = await ST.get("pageAutofillApplicationId");
+  const { pageAutofillApplicationId: pageFill, autoApplyBatch: batch } = await ST.get(["pageAutofillApplicationId", "autoApplyBatch"]);
+  const review = !!batch?.batch_id && batch.mode === "review";
   const pageOnly = !!pageFill && String(pageFill) === String(ad.application_id ?? "");
   if (pageOnly) say("page autofill: filling this job and stopping on Review for you");
-  const mode: Mode = { auto: true, submit: !pageOnly, startedAt: Date.now(), jobId: String(ad.copilot_job_id || ad.application_id || "") };
+  const mode: Mode = { auto: true, submit: !pageOnly && !review, review, startedAt: Date.now(), jobId: String(ad.copilot_job_id || ad.application_id || "") };
   writeMode(mode);
   answerCache.clear();
   for (let i = 0; i < 40 && !hasWorkdayApp(); i++) await new Promise((r) => setTimeout(r, 500));   // the app may still be rendering
@@ -1215,11 +1237,11 @@ if (TOP && isWorkdayHost()) {
     host.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647";
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>
-      .b{font:13px/1.4 Inter,system-ui,sans-serif;display:flex;align-items:center;gap:12px;padding:12px 14px;background:#12141c;color:#e6e8ef;
-         border:1px solid #262a36;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
-      b{font-weight:600} button{font:600 12.5px/1 inherit;font-family:inherit;height:30px;padding:0 12px;border-radius:8px;cursor:pointer;
-         background:#1a1d27;color:#e6e8ef;border:1px solid #333849} button:hover{background:#20242f}
-      .now{background:#6d5efc;border-color:#6d5efc;color:#fff}</style>
+      .b{font:400 12.5px/1.45 Lexend,Inter,system-ui,sans-serif;display:flex;align-items:center;gap:10px;padding:12px 14px;background:#fff;color:#1b2433;
+         border:1px solid #e3e8ef;border-radius:14px;box-shadow:0 12px 32px rgba(27,36,51,.18)}
+      b{font-weight:600} button{font:inherit;font-weight:500;height:32px;padding:0 12px;border-radius:10px;cursor:pointer;
+         background:#fff;color:#1b2433;border:1px solid #cbd3df} button:hover{background:#f7f9fc}
+      .now{background:#2563eb;border-color:#2563eb;color:#fff} .now:hover{background:#1d4ed8}</style>
       <div class="b" role="status"><span>Submitting your application in <b id="n">${seconds}</b>…</span>
       <button class="now" id="go">Submit now</button><button id="x">Cancel</button></div>`;
     document.body.appendChild(host);

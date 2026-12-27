@@ -523,6 +523,8 @@ loadHandoff();
       var url = typeof input === 'string' ? input : (input && input.url) || '';
       var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
       if (method === 'GET' && NEXT_JOB_RE.test(url) && snap.ohPreferAts !== false && snap.ohAutomationDisabled !== true) {
+        /* A batch is the list of jobs you ticked on optimhire.com, in your order: never swapped. */
+        if (/[?&]batch_id=/.test(url)) return _fetch(url, init);
         if (/[?&]job_id=/.test(url)) return heldBackSwap(url, init);
         if (!/[?&]jobsite=/.test(url)) return nextJobAtsFirst(url, init);
       }
@@ -1177,7 +1179,7 @@ loadHandoff();
   var tabsApi = chrome.tabs, ev = chrome.runtime && chrome.runtime.onMessage;
   if (!tabsApi || typeof tabsApi.update !== 'function' || !ev || typeof ev.addListener !== 'function') return;
   var KEEP_MS = 30 * 60 * 1000;
-  var OH_PAGE_RE = /^https:\/\/(www\.)?optimhire\.com\/d\/(job-apply|my-jobs|apply-success)\b/i;
+  var OH_PAGE_RE = /^https:\/\/(www\.)?optimhire\.com\/d\/(job-apply|my-jobs|apply-success|search-jobs?|auto-apply)\b/i;
   var pressed = {};
   try {
     chrome.storage.session.get(['ohPageAutofillTabs'], function (d) {
@@ -1190,9 +1192,9 @@ loadHandoff();
     var id = (sender && sender.tab && sender.tab.id) || msg.tabId;
     if (typeof id === 'number') { pressed[id] = Date.now(); keep(); }
   });
-  // Stop (yours, from the panel) ends the hold.
+  // Stop (yours, from the panel) ends the hold; so does starting a batch on optimhire.com.
   ev.addListener(function (msg) {
-    if (msg && (msg.type === 'AUTO_APPLY_STOP' || msg.type === 'MANUAL_APPLY_STOP') && Object.keys(pressed).length) { pressed = {}; keep(); }
+    if (msg && (msg.action === 'START_AUTO_APPLY_BATCH' || msg.type === 'AUTO_APPLY_STOP' || msg.type === 'MANUAL_APPLY_STOP') && Object.keys(pressed).length) { pressed = {}; keep(); }
   });
   try { tabsApi.onRemoved.addListener(function (id) { if (pressed[id]) { delete pressed[id]; keep(); } }); } catch (_) {}
   var realUpdate = tabsApi.update.bind(tabsApi);
@@ -1457,7 +1459,7 @@ loadHandoff();
   if (!ev || typeof ev.addListener !== 'function') return;
   var off = false;
   var MENU_ID = 'oh-autofill-switch';
-  var REFUSED = { START_PAGE_AUTOFILL: 1, START_JOB_APPLICATION_VIA_WEB: 1, START_SINGLE_MANUAL_APPLICATION: 1,
+  var REFUSED = { START_AUTO_APPLY_BATCH: 1, AUTO_APPLY_RESUME: 1, START_PAGE_AUTOFILL: 1, START_JOB_APPLICATION_VIA_WEB: 1, START_SINGLE_MANUAL_APPLICATION: 1,
                   START_TEST_AUTO_APPLICATION: 1, START_COPILOT_WEB: 1, OPEN_MANUAL_APPLICATION: 1, AUTO_APPLY_RETRY: 1,
                   OPEN_TAILOR_RESUME: 1, ENSURE_AUTOFILL_CONTENT_SCRIPT: 1, OPEN_SIDE_PANEL: 1 };
   var FILLS = { FILL_COMPLEX_FORM: 1, MANUALLY_FORM_SUBMIT: 1, 'oh:wd:start': 1, OH_AUTOFILL_THIS_PAGE: 1, OH_WORKDAY_SIGN_IN: 1 };
@@ -1564,6 +1566,18 @@ importScripts('queue-runner.js');
      its own answers nor the person time to finish. Kept in step with
      AUTO_SKIP_MAX in sidepanel-patch.js. */
   var AUTO_SKIP_S = 30, LOGIN_WAIT_S = 45;
+  /* OptimHire 2.11.10's batch runs. Hands-free ("fast") gives a job 5 s before it is
+     skipped, too short for our own answers: 30 s like every other run. In "review"
+     mode the wait is for you, so OptimHire's own 180 s stays. */
+  var review = false;
+  function readBatch(b) { review = !!(b && b.batch_id && b.mode === 'review'); }
+  try {
+    chrome.storage.local.get(['autoApplyBatch'], function (d) { readBatch(d && d.autoApplyBatch); });
+    chrome.storage.onChanged.addListener(function (c, area) { if (area === 'local' && c.autoApplyBatch) readBatch(c.autoApplyBatch.newValue); });
+  } catch (_) {}
+  function perMode(aa, key, own, capped) {
+    Object.defineProperty(aa, key, { configurable: true, enumerable: true, get: function () { return review ? own : capped; } });
+  }
   try {
     Object.getOwnPropertyNames(self).forEach(function (name) {
       var req = /^parcelRequire/.test(name) ? self[name] : null;
@@ -1574,8 +1588,9 @@ importScripts('queue-runner.js');
         try { cfg = ex && ex.OPTIMHIRE_CONFIG; } catch (_) {}
         var aa = cfg && cfg.autoApply;
         if (!aa || typeof aa.autoSkipDuration !== 'number') return;
-        aa.autoSkipDuration = Math.min(aa.autoSkipDuration, AUTO_SKIP_S);
-        if (typeof aa.loginWaitDuration === 'number') aa.loginWaitDuration = Math.min(aa.loginWaitDuration, LOGIN_WAIT_S);
+        perMode(aa, 'autoSkipDuration', aa.autoSkipDuration, Math.min(aa.autoSkipDuration, AUTO_SKIP_S));
+        if (typeof aa.loginWaitDuration === 'number') perMode(aa, 'loginWaitDuration', aa.loginWaitDuration, Math.min(aa.loginWaitDuration, LOGIN_WAIT_S));
+        if (typeof aa.fastAutoSkipDuration === 'number') aa.fastAutoSkipDuration = Math.max(aa.fastAutoSkipDuration, AUTO_SKIP_S);
       });
     });
   } catch (_) {}

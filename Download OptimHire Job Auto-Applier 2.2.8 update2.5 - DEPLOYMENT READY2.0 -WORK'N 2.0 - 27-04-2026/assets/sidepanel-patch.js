@@ -1041,7 +1041,7 @@
       return _origAddListener(function (msg, sender, sendResponse) {
         if (msg && msg.type === 'AUTO_APPLY_STATE_UPDATE' &&
             typeof msg.autoSkipSeconds === 'number') {
-          if (msg.autoSkipSeconds > AUTO_SKIP_MAX) {
+          if (msg.autoSkipSeconds > AUTO_SKIP_MAX && !_spRun.review) {
             if (!isSubmitSuppressed()) {
               var jobKey = String(msg.url || msg.jobUrl || msg.jobId || msg.id || 'cur');
               scheduleForceSkip(jobKey);
@@ -1236,7 +1236,35 @@
     } catch (_) {}
   }
 
+  /* OptimHire 2.11.10's batch runs: nothing is skipped while you have the run paused,
+     nor in "review" mode, where the job waits for you. */
+  var _spRun = { paused: false, review: false };
+  var _SP_RUN_KEYS = ['isAutoApplyPaused', 'autoApplyBatch', 'isAutoProcessStartJob', 'isManuallyStartJob', 'pageAutofillApplicationId', 'autoApplyState'];
+  /* "Autofill Application" on a job page fills one job for you to check: the panel's
+     timers skipped it while you were still reading it. */
+  function pageAutofillSP(d) {
+    var ad = d && d.autoApplyState && d.autoApplyState.applicationDetails;
+    return !!(d && d.pageAutofillApplicationId && ad && String(ad.application_id) === String(d.pageAutofillApplicationId));
+  }
+  function runPausedSP(d) { return !!d && d.isAutoApplyPaused === true && !!(d.isAutoProcessStartJob || d.isManuallyStartJob); }
+  function readRunSP() {
+    try {
+      chrome.storage.local.get(_SP_RUN_KEYS, function (d) {
+        var b = d && d.autoApplyBatch;
+        _spRun.paused = runPausedSP(d);
+        _spRun.review = !!(b && b.batch_id && b.mode === 'review' && d.isAutoProcessStartJob) || pageAutofillSP(d);
+      });
+    } catch (_) {}
+  }
+  readRunSP();
+  try {
+    chrome.storage.onChanged.addListener(function (c, area) {
+      if (area === 'local' && _SP_RUN_KEYS.some(function (k) { return c[k]; })) readRunSP();
+    });
+  } catch (_) {}
+
   function forceAdvanceSkip(reason) {
+    if (_spRun.paused || _spRun.review) return false;
     if (holdSkip(reason)) return false;
     var btn = findVisibleSkipButton();
     if (btn) {
@@ -1353,6 +1381,7 @@
     }
     _mdWarningGoneSince = 0; // warning present again → not cleared
     if (_mdStartAt) return; // already counting
+    if (_spRun.paused || _spRun.review) return;   // yours to fill, or paused
     if (isSubmitSuppressed()) return;
     /* Stuck-loop breaker tripped → stop auto-skipping this broken job for
        a while so the counter can't keep climbing on an unchanged page. */
@@ -1594,7 +1623,7 @@
    * ohAutomationDisabled vetoes everything.
    * ────────────────────────────────────────────────────────────────── */
   var OH_ENGAGE_TTL_MS = 10 * 60 * 1000;
-  var OH_AUTOMATION_KEYS = ['autoApplyState', 'isAutoProcessStartJob', 'isManuallyStartJob', 'ohJobQueueActive',
+  var OH_AUTOMATION_KEYS = ['isAutoApplyPaused', 'autoApplyBatch', 'autoApplyState', 'isAutoProcessStartJob', 'isManuallyStartJob', 'ohJobQueueActive',
                             'ohAutoApplyEngaged', 'ohAutoApplyEngagedTs', 'ohAutomationDisabled'];
   /* isManuallyStartJob = OptimHire's one-job-at-a-time mode ("Start
      Manually Applying"). It is a real run too: it loads job after job and
@@ -1608,6 +1637,7 @@
   }
   function mayAutomateSP(d) {
     if (!d) return false;
+    if (runPausedSP(d)) return false;               // you pressed Pause
     if (d.ohAutomationDisabled === true) return false;
     if (ohLiveSession(d)) return true;
     if (d.ohAutoApplyEngaged) {
@@ -1633,7 +1663,8 @@
   setInterval(function () {
     try {
       chrome.storage.local.get(OH_AUTOMATION_KEYS, function (d) {
-        if (ohLiveSession(d) && d.ohAutomationDisabled !== true) {
+        /* A batch is only the jobs you ticked: when it ends nothing is started after it. */
+        if (ohLiveSession(d) && d.ohAutomationDisabled !== true && !(d.autoApplyBatch && d.autoApplyBatch.batch_id)) {
           chrome.storage.local.set({ ohAutoApplyEngaged: true, ohAutoApplyEngagedTs: Date.now() });
         }
       });
@@ -1900,7 +1931,7 @@
     function btnText(b) {
       return ((b && (b.innerText || b.textContent) || '') + '').replace(/\s+/g, ' ').trim();
     }
-    function isStartButton(b) { return /^start\s+auto[-\s]?applying$/i.test(btnText(b)); }
+    function isStartButton(b) { return /^start\s+auto[-\s]?apply(ing)?$/i.test(btnText(b)); }   // "Start auto-apply" since 2.11.10
     function isStopButton(b)  { return /^stop$/i.test(btnText(b)); }
 
     /* Capture-phase so we record intent before React acts. */
@@ -1931,7 +1962,7 @@
     function tick() {
       try {
         chrome.storage.local.get(
-          ['isAutoProcessStartJob', 'isManuallyStartJob', 'autoApplyStateUpdate', 'ohJobQueueActive', 'ohAutomationDisabled'],
+          ['isAutoProcessStartJob', 'isManuallyStartJob', 'autoApplyStateUpdate', 'ohJobQueueActive', 'ohAutomationDisabled', 'autoApplyBatch'],
           function (d) {
             try {
               if (d.ohAutomationDisabled === true) return;   // master switch OFF
@@ -1943,6 +1974,9 @@
               if (d.ohJobQueueActive) return;
               var running = !!d.isAutoProcessStartJob || !!d.isManuallyStartJob ||
                             (d.autoApplyStateUpdate && d.autoApplyStateUpdate.isRunning);
+              /* A batch (the jobs you ticked on optimhire.com) ends when they are done:
+                 pressing Start after it would run your whole queue instead. */
+              if (d.autoApplyBatch && d.autoApplyBatch.batch_id) { setEngaged(false); return; }
               if (running) { setEngaged(true); return; } // running → engaged, let it work
               if (!_engaged) return;                     // never started / user stopped
               if (Date.now() - _lastResumeTs < COOLDOWN_MS) return;
@@ -2607,113 +2641,104 @@
      Lives in the otherwise-empty sidepanel space and surfaces the
      queue's live status. Opens the full Queue Manager in a new tab.
      ────────────────────────────────────────────────────────── */
-  /* The Job Queue card's look: one dark surface, one accent, a clear
-     primary action, real switches, quiet secondary text. */
+  /* The dock at the bottom of the panel, in OptimHire's own colours and font (oh-theme.css).
+     Closed: the run and what it is doing now. Open: four tabs, Run, Settings, Account, Tools. */
   var QC_CSS = [
-    '#oh-queue-card{--qc-bg:#12141c;--qc-raise:#1a1d27;--qc-line:#262a36;--qc-text:#e6e8ef;--qc-muted:#8b91a3;',
-    '--qc-accent:#6d5efc;--qc-accent-2:#5a4bea;--qc-ok:#3ecf8e;--qc-warn:#f5b44a;--qc-bad:#f26d6d;',
-    'position:fixed;bottom:8px;left:8px;right:8px;z-index:2147483646;box-sizing:border-box;padding:12px 14px;',
-    'max-height:min(72vh,calc(100vh - 64px));overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;',
-    'background:var(--qc-bg);border:1px solid var(--qc-line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.45);',
-    'font:12px/1.4 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--qc-text);-webkit-font-smoothing:antialiased}',
+    '#oh-queue-card{--qc-text:var(--oh-text);--qc-muted:var(--oh-muted);--qc-ok:var(--oh-ok);--qc-warn:var(--oh-warn);--qc-bad:var(--oh-bad);',
+    'position:fixed;bottom:0;left:0;right:0;z-index:2147483646;box-sizing:border-box;display:flex;flex-direction:column;',
+    'background:var(--oh-surface);border-top:1px solid var(--oh-line);border-radius:16px 16px 0 0;box-shadow:var(--oh-shadow);',
+    'font:400 12.5px/1.45 var(--oh-font);color:var(--oh-text);-webkit-font-smoothing:antialiased}',
     '#oh-queue-card *{box-sizing:border-box}',
-    /* Compact dock: the title row, the run and what it is doing now. The rest opens with the chevron. */
-    '#oh-queue-card:not(.qc-open) .qc-more{display:none}',
-    '#oh-queue-card:not(.qc-open) .qc-head{margin-bottom:8px}',
-    '#oh-queue-card:not(.qc-open) .qc-run,#oh-queue-card:not(.qc-open) .qc-live{margin-bottom:0}',
-    '#oh-queue-card:not(.qc-open) .qc-run+.qc-live{margin-top:8px}',
-    '#oh-queue-card:not(.qc-open) .qc-idle{display:block}',
-    '#oh-queue-card .qc-idle{display:none;font-size:11.5px;color:var(--qc-muted)}',
-    '#oh-queue-card .qc-head{cursor:pointer;user-select:none}',
-    '#oh-queue-card #oh-qc-collapse svg{transition:transform .2s}',
+    '#oh-queue-card button{font:inherit;color:inherit;margin:0;letter-spacing:inherit}',
+    '#oh-queue-card button:focus-visible,#oh-queue-card input:focus-visible{outline:0;box-shadow:var(--oh-ring)}',
+    '#oh-queue-card svg{width:16px;height:16px;flex:none}',
+    '#oh-queue-card h3{margin:0 0 6px;font-size:12px;font-weight:600;color:var(--oh-muted)}',
+    '#oh-queue-card p{margin:0}',
+    /* Head */
+    '#oh-queue-card .qc-head{display:flex;align-items:center;gap:8px;flex:none;padding:12px 16px 10px;cursor:pointer;user-select:none}',
+    '#oh-queue-card .qc-title{flex:1;font-size:14px;font-weight:600}',
+    '#oh-queue-card .qc-chip{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:500;color:var(--oh-ok);background:var(--oh-ok-soft)}',
+    '#oh-queue-card .qc-chip i{width:6px;height:6px;border-radius:50%;background:currentColor}',
+    '#oh-queue-card #oh-qc-collapse{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 6px 0 10px;border:1px solid var(--oh-line);border-radius:8px;background:var(--oh-surface);font-size:12px;font-weight:500;color:var(--oh-text);cursor:pointer}',
+    '#oh-queue-card #oh-qc-collapse:hover{border-color:var(--oh-line-strong);background:var(--oh-raise)}',
+    '#oh-queue-card #oh-qc-collapse svg{color:var(--oh-muted);transition:transform .2s}',
     '#oh-queue-card.qc-open #oh-qc-collapse svg{transform:rotate(180deg)}',
-    '#oh-queue-card details.qc-fold{margin:2px 0 6px;border:1px solid var(--qc-line);border-radius:10px}',
-    '#oh-queue-card details.qc-fold>summary{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;list-style:none;font-size:12px;font-weight:600}',
-    '#oh-queue-card details.qc-fold>summary::-webkit-details-marker{display:none}',
-    '#oh-queue-card details.qc-fold>summary small{flex:1;font-weight:400;font-size:10.5px;color:var(--qc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-    '#oh-queue-card details.qc-fold>summary svg{width:12px;height:12px;color:var(--qc-muted);transition:transform .2s}',
-    '#oh-queue-card details.qc-fold[open]>summary svg{transform:rotate(90deg)}',
-    '#oh-queue-card details.qc-fold>.qc-acct{margin:0;padding:0 10px 8px}',
-    '#oh-queue-card details.qc-fold .qc-acct-box{border:0;padding:0;background:transparent}',
-    '#oh-queue-card .qc-links{flex-wrap:wrap}',
-    '@media (prefers-reduced-motion:reduce){#oh-queue-card *{transition:none!important;animation:none!important}}',
-    '#oh-queue-card button{font:inherit;color:inherit;margin:0}',
-    '#oh-queue-card svg{width:14px;height:14px;flex:none}',
-    '#oh-queue-card .qc-head{display:flex;align-items:center;gap:8px;margin-bottom:12px}',
-    '#oh-queue-card .qc-title{font-size:13.5px;font-weight:650;letter-spacing:.1px;flex:1}',
-    '#oh-queue-card .qc-chip{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:10.5px;font-weight:600;color:var(--qc-ok);background:rgba(62,207,142,.12)}',
-    '#oh-queue-card .qc-chip i{width:6px;height:6px;border-radius:50%;background:currentColor;animation:qcPulse 1.6s ease-in-out infinite}',
-    '@keyframes qcPulse{50%{opacity:.35}}',
-    '#oh-queue-card .qc-icon{display:grid;place-items:center;width:24px;height:24px;border:0;border-radius:7px;background:transparent;color:var(--qc-muted);cursor:pointer}',
-    '#oh-queue-card .qc-icon:hover{background:var(--qc-raise);color:var(--qc-text)}',
-    '#oh-queue-card .qc-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}',
-    '#oh-queue-card .qc-stat{padding:9px 10px;border:1px solid var(--qc-line);border-radius:10px;background:var(--qc-raise)}',
-    '#oh-queue-card .qc-stat b{display:block;font-size:17px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.15}',
-    '#oh-queue-card .qc-stat span{font-size:10.5px;color:var(--qc-muted)}',
-    '#oh-queue-card .qc-ok b{color:var(--qc-ok)} #oh-queue-card .qc-bad b{color:var(--qc-bad)}',
-    '#oh-queue-card .qc-live{margin-bottom:12px;padding:10px;border:1px solid var(--qc-line);border-radius:10px;background:var(--qc-raise)}',
-    '#oh-queue-card .qc-live-top{display:flex;align-items:flex-start;gap:8px}',
-    '#oh-queue-card .qc-now{flex:1;min-width:0;font-size:11.5px;line-height:1.45;color:var(--qc-text);overflow-wrap:anywhere}',
-    '#oh-queue-card .qc-mini{flex:none;padding:4px 10px;border:1px solid rgba(245,180,74,.45);border-radius:8px;background:rgba(245,180,74,.1);color:var(--qc-warn);font-size:11px;font-weight:600;cursor:pointer}',
-    '#oh-queue-card .qc-mini:hover{background:rgba(245,180,74,.18)}',
-    '#oh-queue-card .qc-form{margin-top:8px}',
-    '#oh-queue-card .qc-run{margin-bottom:12px;padding:10px;border:1px solid var(--qc-line);border-radius:10px;background:var(--qc-raise)}',
-    '#oh-queue-card .qc-run-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:11.5px;color:var(--qc-muted)}',
-    '#oh-queue-card .qc-run-top b{color:var(--qc-text);font-size:12px;font-variant-numeric:tabular-nums}',
-    '#oh-queue-card .qc-bar{height:4px;border-radius:2px;background:var(--qc-line);overflow:hidden;margin:8px 0 6px}',
-    '#oh-queue-card .qc-bar div{height:100%;width:0;background:var(--qc-accent);transition:width .4s}',
-    '#oh-queue-card .qc-run-tally,#oh-queue-card .qc-run-tier{font-size:10.5px;color:var(--qc-muted);line-height:1.5}',
+    /* Tabs */
+    '#oh-queue-card .qc-tabs{display:none;flex:none;gap:4px;padding:0 12px;border-bottom:1px solid var(--oh-line)}',
+    '#oh-queue-card.qc-open .qc-tabs{display:flex}',
+    '#oh-queue-card .qc-tab{flex:1;padding:8px 4px 9px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;font-size:12.5px;font-weight:500;color:var(--oh-muted);cursor:pointer;border-radius:6px 6px 0 0}',
+    '#oh-queue-card .qc-tab:hover{color:var(--oh-text)}',
+    '#oh-queue-card .qc-tab[aria-selected="true"]{color:var(--oh-blue);border-bottom-color:var(--oh-blue)}',
+    '#oh-queue-card .qc-tab .qc-dot{display:none;width:6px;height:6px;margin-left:5px;border-radius:50%;background:#e08a0b;vertical-align:middle}',
+    '#oh-queue-card .qc-tab.qc-attention .qc-dot{display:inline-block}',
+    /* Body */
+    '#oh-queue-card .qc-body{padding:0 16px 14px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}',
+    '#oh-queue-card.qc-open .qc-body{padding-top:14px}',
+    '#oh-queue-card .qc-pane{display:none}',
+    '#oh-queue-card.qc-open[data-tab="run"] .qc-pane-run,#oh-queue-card.qc-open[data-tab="settings"] .qc-pane-settings,#oh-queue-card.qc-open[data-tab="account"] .qc-pane-account,#oh-queue-card.qc-open[data-tab="tools"] .qc-pane-tools{display:block}',
+    '#oh-queue-card.qc-open:not([data-tab="run"]) .qc-now-block{display:none}',
+    '#oh-queue-card .qc-idle{font-size:12px;color:var(--oh-muted)}',
+    '#oh-queue-card .qc-group{margin-top:18px}#oh-queue-card .qc-pane>.qc-group:first-child{margin-top:0}',
+    '#oh-queue-card .qc-now-block:not(:empty)+.qc-pane-run{margin-top:0}',
+    /* Run */
+    '#oh-queue-card .qc-run+.qc-live{margin-top:12px;padding-top:12px;border-top:1px solid var(--oh-line)}',
+    '#oh-queue-card .qc-run-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;color:var(--oh-muted)}',
+    '#oh-queue-card .qc-run-top b{font-weight:600;color:var(--oh-text);font-variant-numeric:tabular-nums}',
+    '#oh-queue-card .qc-bar{height:6px;border-radius:3px;background:#e9edf3;overflow:hidden;margin:7px 0}',
+    '#oh-queue-card .qc-bar div{height:100%;width:0;border-radius:3px;background:var(--oh-blue);transition:width .4s}',
+    '#oh-queue-card .qc-run-tally,#oh-queue-card .qc-run-tier{font-size:11.5px;color:var(--oh-muted)}',
+    '#oh-queue-card .qc-run-tally b{font-weight:500}',
     '#oh-queue-card .qc-run-tier{margin-top:2px}',
-    '#oh-queue-card .qc-row{display:flex;gap:8px;margin-bottom:8px}',
-    '#oh-queue-card .qc-btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;',
-    'border:1px solid var(--qc-line);border-radius:9px;background:var(--qc-raise);font-size:12px;font-weight:550;cursor:pointer;transition:background .15s,border-color .15s}',
-    '#oh-queue-card .qc-btn:hover{border-color:#353a4a;background:#20242f}',
-    '#oh-queue-card .qc-btn svg{color:var(--qc-muted)}',
-    '#oh-queue-card .qc-primary{background:var(--qc-accent);border-color:var(--qc-accent);color:#fff;font-weight:600}',
-    '#oh-queue-card .qc-primary:hover{background:var(--qc-accent-2);border-color:var(--qc-accent-2)}',
-    '#oh-queue-card .qc-square{flex:0 0 34px;padding:0} #oh-queue-card .qc-narrow{flex:0 0 auto}',
-    '#oh-queue-card .qc-sep{height:1px;background:var(--qc-line);margin:4px 0 6px}',
-    '#oh-queue-card .qc-ko{display:flex;width:100%;align-items:center;gap:10px;margin:0 0 6px;padding:8px 10px;border:1px solid var(--qc-line);border-radius:10px;background:transparent;color:var(--qc-text);text-align:left;cursor:pointer;font:inherit}',
-    '#oh-queue-card .qc-ko:hover{background:var(--qc-raise)}',
-    '#oh-queue-card .qc-ko.qc-audit-on{border-color:rgba(62,207,142,.5);background:rgba(62,207,142,.07)}',
-    '#oh-queue-card .qc-ko.qc-ko-warn{border-color:rgba(245,180,74,.5);background:rgba(245,180,74,.08)}',
-    '#oh-queue-card .qc-ko span{flex:1;display:flex;flex-direction:column;gap:1px;min-width:0}',
-    '#oh-queue-card .qc-ko b{font-size:12px;font-weight:600}',
-    '#oh-queue-card .qc-ko small{font-size:10.5px;color:var(--qc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-    '#oh-queue-card .qc-ko svg{width:12px;height:12px;color:var(--qc-muted);flex:none}',
-    '#oh-queue-card .qc-switch{display:flex;width:100%;align-items:center;gap:10px;padding:7px 2px;border:0;background:transparent;text-align:left;cursor:pointer}',
-    '#oh-queue-card .qc-switch-text{flex:1;display:flex;flex-direction:column}',
-    '#oh-queue-card .qc-switch-text b{font-weight:550;font-size:12px}',
-    '#oh-queue-card .qc-switch-text small{font-size:10.5px;color:var(--qc-muted)}',
-    '#oh-queue-card .qc-toggle{position:relative;flex:none;width:32px;height:18px;border-radius:999px;background:#353a4a;transition:background .2s}',
-    '#oh-queue-card .qc-toggle::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .2s}',
-    '#oh-queue-card .qc-switch[aria-checked="true"] .qc-toggle{background:var(--qc-accent)}',
-    '#oh-queue-card .qc-switch[aria-checked="true"] .qc-toggle::after{transform:translateX(14px)}',
-    '#oh-queue-card .qc-foot{font-size:10.5px;color:var(--qc-muted);margin:2px 0 6px}',
-    '#oh-queue-card .qc-foot b{font-weight:600}',
-    '#oh-queue-card .qc-links{display:flex;justify-content:space-between;gap:8px}',
-    '#oh-queue-card .qc-link{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--qc-muted);font-size:11px;cursor:pointer}',
-    '#oh-queue-card .qc-link:hover{color:var(--qc-text)}',
-    '#oh-queue-card .qc-link svg{width:12px;height:12px}',
-    '#oh-queue-card button:focus-visible{outline:2px solid var(--qc-accent);outline-offset:2px}',
-    '#oh-queue-card .qc-acct{margin:2px 0 6px}',
-    '#oh-queue-card .qc-acct-title{font-size:12px;font-weight:600;color:var(--qc-text);margin:0 0 2px}',
-    '#oh-queue-card .qc-acct-sub{font-size:10.5px;color:var(--qc-muted);margin:0 0 6px;line-height:1.35}',
-    '#oh-queue-card .qc-acct-box{border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:8px 10px;background:rgba(255,255,255,.03)}',
-    '#oh-queue-card .qc-acct-row{display:flex;align-items:center;gap:8px}',
-    '#oh-queue-card .qc-acct-row+.qc-acct-row{margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08)}',
-    '#oh-queue-card .qc-acct-row>label{flex:0 0 62px;font-size:11.5px;font-weight:600;color:var(--qc-text)}',
-    '#oh-queue-card .qc-acct-field{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}',
-    '#oh-queue-card .qc-acct-in{position:relative;display:flex}',
-    '#oh-queue-card .qc-acct input[type=email],#oh-queue-card .qc-acct input[type=password],#oh-queue-card .qc-acct input[type=tel],#oh-queue-card .qc-acct input[type=text]{width:100%;box-sizing:border-box;padding:6px 28px 6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.25);color:var(--qc-text);font-size:11.5px}',
-    '#oh-queue-card .qc-acct input:disabled{opacity:.6}',
-    '#oh-queue-card .qc-acct-eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--qc-muted);cursor:pointer;padding:2px}',
-    '#oh-queue-card .qc-acct-eye svg{width:14px;height:14px;display:block}',
-    '#oh-queue-card .qc-acct-check{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--qc-text);cursor:pointer}',
-    '#oh-queue-card .qc-acct-check input{accent-color:var(--qc-accent);margin:0}',
-    '#oh-queue-card .qc-acct-saved{font-size:10px;color:var(--qc-muted);margin-top:4px;min-height:12px}',
-    '.qc-pill{position:fixed;bottom:10px;right:10px;z-index:2147483646;cursor:pointer;padding:7px 14px;border-radius:999px;',
-    'background:#6d5efc;color:#fff;font:600 11.5px/1 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.4)}'
+    '#oh-queue-card .qc-live-top{display:flex;align-items:flex-start;gap:10px}',
+    '#oh-queue-card .qc-now{flex:1;min-width:0;overflow-wrap:anywhere}',
+    '#oh-queue-card .qc-mini{flex:none;height:28px;padding:0 10px;border:1px solid var(--oh-line);border-radius:8px;background:var(--oh-surface);font-size:12px;font-weight:500;cursor:pointer}',
+    '#oh-queue-card .qc-mini:hover{border-color:var(--oh-line-strong);background:var(--oh-raise)}',
+    '#oh-queue-card .qc-form{margin-top:10px}',
+    '#oh-queue-card .qc-stats{display:flex;margin-bottom:10px;border:1px solid var(--oh-line);border-radius:10px}',
+    '#oh-queue-card .qc-stat{flex:1;padding:9px 12px}#oh-queue-card .qc-stat+.qc-stat{border-left:1px solid var(--oh-line)}',
+    '#oh-queue-card .qc-stat b{display:block;font-size:17px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}',
+    '#oh-queue-card .qc-stat span{font-size:11.5px;color:var(--oh-muted)}',
+    '#oh-queue-card .qc-ok b{color:var(--oh-ok)}#oh-queue-card .qc-bad b{color:var(--oh-bad)}',
+    /* Buttons */
+    '#oh-queue-card .qc-row{display:flex;gap:8px}',
+    '#oh-queue-card .qc-btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 12px;border:1px solid var(--oh-line-strong);border-radius:10px;background:var(--oh-surface);font-size:12.5px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s}',
+    '#oh-queue-card .qc-btn:hover{background:var(--oh-raise);border-color:#aab5c5}',
+    '#oh-queue-card .qc-btn svg{color:var(--oh-muted)}',
+    '#oh-queue-card .qc-btn.qc-primary{width:100%;background:var(--oh-blue);border-color:var(--oh-blue);color:#fff}',
+    '#oh-queue-card .qc-btn.qc-primary:hover{background:var(--oh-blue-dark);border-color:var(--oh-blue-dark)}',
+    /* Lists of rows: a link or a switch */
+    '#oh-queue-card .qc-list{border:1px solid var(--oh-line);border-radius:12px;overflow:hidden}',
+    '#oh-queue-card .qc-item{display:flex;width:100%;align-items:center;gap:12px;padding:10px 12px;border:0;border-radius:0;background:var(--oh-surface);text-align:left;cursor:pointer}',
+    '#oh-queue-card .qc-item+.qc-item{border-top:1px solid var(--oh-line)}',
+    '#oh-queue-card .qc-item:hover{background:var(--oh-raise)}',
+    '#oh-queue-card .qc-item:focus-visible{box-shadow:inset 0 0 0 2px var(--oh-blue)}',
+    '#oh-queue-card .qc-item>span:first-child{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}',
+    '#oh-queue-card .qc-item b{font-size:12.5px;font-weight:500}',
+    '#oh-queue-card .qc-item small{font-size:11.5px;color:var(--oh-muted);line-height:1.4}',
+    '#oh-queue-card .qc-item svg{color:var(--oh-muted)}',
+    '#oh-queue-card .qc-item.qc-ko-warn{background:var(--oh-warn-soft)}#oh-queue-card .qc-item.qc-ko-warn b{color:var(--oh-warn)}',
+    '#oh-queue-card .qc-item.qc-audit-on{background:var(--oh-ok-soft)}#oh-queue-card .qc-item.qc-audit-on b{color:var(--oh-ok)}',
+    '#oh-queue-card .qc-toggle{position:relative;flex:none;width:36px;height:20px;border-radius:999px;background:var(--oh-off);transition:background .2s}',
+    '#oh-queue-card .qc-toggle::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(27,36,51,.25);transition:transform .2s}',
+    '#oh-queue-card [aria-checked="true"]>.qc-toggle{background:var(--oh-blue)}',
+    '#oh-queue-card [aria-checked="true"]>.qc-toggle::after{transform:translateX(16px)}',
+    '#oh-queue-card .qc-foot{margin-top:10px;font-size:11.5px;color:var(--oh-muted)}#oh-queue-card .qc-foot b{font-weight:500}',
+    /* Account */
+    '#oh-queue-card .qc-acct-sub{font-size:11.5px;color:var(--oh-muted);line-height:1.45}',
+    '#oh-queue-card .qc-field{margin-top:14px}',
+    '#oh-queue-card .qc-field>label:not(.qc-acct-check){display:block;margin-bottom:5px;font-weight:500}',
+    '#oh-queue-card .qc-acct-in{position:relative}',
+    '#oh-queue-card .qc-field input:not([type=checkbox]){width:100%;height:36px;padding:0 11px;border:1px solid var(--oh-line-strong);border-radius:10px;background:var(--oh-surface);color:var(--oh-text);font:inherit}',
+    '#oh-queue-card .qc-field input:not([type=checkbox]):focus{outline:0;border-color:var(--oh-blue);box-shadow:var(--oh-ring)}',
+    '#oh-queue-card .qc-field input:disabled{background:var(--oh-raise);color:var(--oh-muted)}',
+    '#oh-queue-card .qc-field #oh-qc-acct-pw{padding-right:40px}',
+    '#oh-queue-card .qc-field .qc-acct-sub{margin-top:5px}',
+    '#oh-queue-card .qc-acct-eye{position:absolute;right:3px;top:3px;display:grid;place-items:center;width:30px;height:30px;border:0;border-radius:8px;background:transparent;color:var(--oh-muted);cursor:pointer;padding:0}',
+    '#oh-queue-card .qc-acct-check{display:flex;align-items:center;gap:8px;margin-top:8px;cursor:pointer}',
+    '#oh-queue-card .qc-field>.qc-acct-check{margin:0;font-weight:500}',
+    '#oh-queue-card .qc-acct-check input{accent-color:var(--oh-blue);width:15px;height:15px;margin:0}',
+    '#oh-queue-card .qc-acct-saved{margin-top:12px;font-size:11.5px;color:var(--oh-ok);min-height:16px}',
+    '@media (prefers-reduced-motion:reduce){#oh-queue-card *{transition:none!important}}'
   ].join('');
 
   /* ── Applications Account (Job Queue card) ──────────────────────────
@@ -2774,7 +2799,7 @@
           ph.placeholder = found ? found.phone : '+353 87 123 4567';
           if (phNote) phNote.textContent = d.ohMyPhone ? 'Used on every application form.'
             : found ? 'Using ' + found.phone + ' from ' + found.from + '. Type another to use that instead.'
-            : 'No phone found in your OptimHire details or CV yet — type it here (forms like Greenhouse require one).';
+            : 'No phone found in your OptimHire details or CV yet. Type it here (forms like Greenhouse require one).';
         }
       });
     }
@@ -2811,7 +2836,7 @@
         if (password) patch.appAccountPassword = password;
         chrome.storage.local.set(patch, function () {
           say(weak ? 'E-mail saved. Password NOT saved: Workday needs 8+ characters with upper, lower, a number and a symbol.'
-                   : (why || 'Saved') + (email ? ' — ' + email : ''));
+                   : (why || 'Saved') + (email ? ': ' + email : ''));
         });
       });
     }
@@ -2825,7 +2850,7 @@
     if (ph) ph.addEventListener('change', function () {
       var v = ph.value.trim();
       if (v && v.replace(/\D/g, '').length < 7) { say('That phone number looks too short.'); return; }
-      chrome.storage.local.set({ ohMyPhone: v }, function () { say(v ? 'Phone saved — ' + v : 'Phone cleared: your OptimHire details / CV are used'); load(); });
+      chrome.storage.local.set({ ohMyPhone: v }, function () { say(v ? 'Phone saved: ' + v : 'Phone cleared: your OptimHire details / CV are used'); load(); });
     });
     pw.addEventListener('change', function () { save('Saved'); });
     /* The opt-in the Gmail code / link reader (oh-bg.js 10, 10b) already checks; it was only
@@ -2884,100 +2909,110 @@
       };
       card.innerHTML =
         '<div class="qc-head">' +
-          '<div class="qc-title">Job Queue</div>' +
+          '<div class="qc-title">Job queue</div>' +
           '<span id="oh-qc-indicator" class="qc-chip" style="display:none"><i></i>Running</span>' +
-          '<button id="oh-qc-collapse" class="qc-icon" title="Show or hide settings" aria-label="Show or hide settings" aria-expanded="false">' + ICON.chev + '</button>' +
+          '<button id="oh-qc-collapse" aria-expanded="false"><span id="oh-qc-collapse-text">Settings</span>' + ICON.chev + '</button>' +
         '</div>' +
-        '<div id="oh-qc-idle" class="qc-idle">Not running. Open for settings and the Queue Manager.</div>' +
-        '<div class="qc-more"><div id="oh-qc-stats" class="qc-stats">' +
-          '<div class="qc-stat"><b id="oh-qc-pending">0</b><span>Pending</span></div>' +
-          '<div class="qc-stat qc-ok"><b id="oh-qc-applied">0</b><span>Applied</span></div>' +
-          '<div class="qc-stat qc-bad"><b id="oh-qc-failed">0</b><span>Failed</span></div>' +
-        '</div></div>' +
-        /* Live OptimHire run: where it is in its queue, as it applies. */
-        '<div id="oh-qc-run" class="qc-run" style="display:none">' +
-          '<div class="qc-run-top"><span id="oh-qc-run-label">OptimHire queue</span><b id="oh-qc-run-pos">—</b></div>' +
-          '<div class="qc-bar"><div id="oh-qc-run-bar"></div></div>' +
-          '<div id="oh-qc-run-tally" class="qc-run-tally">—</div>' +
-          '<div id="oh-qc-run-tier" class="qc-run-tier" style="display:none"></div>' +
+        '<div class="qc-tabs" role="tablist">' +
+          [['run', 'Run'], ['settings', 'Settings'], ['account', 'Account'], ['tools', 'Tools']].map(function (t) {
+            return '<button class="qc-tab" role="tab" id="oh-qc-tab-' + t[0] + '" data-go="' + t[0] + '" aria-selected="false">' + t[1] + '<i class="qc-dot"></i></button>';
+          }).join('') +
         '</div>' +
-        /* What the automation is doing right now: the latest step, the form being
-           filled, and Skip (formerly a second panel under this one). */
-        '<div id="oh-qc-live" class="qc-live" style="display:none">' +
-          '<div class="qc-live-top"><span id="oh-qc-now" class="qc-now">Starting…</span>' +
-            '<button id="oh-qc-skip" class="qc-mini" title="Skip the job being applied to now and go to the next one">Skip job</button></div>' +
-          '<div id="oh-qc-form" class="qc-form" style="display:none">' +
-            '<div class="qc-run-top"><span>Filling the form</span><b id="oh-qc-form-pct">0%</b></div>' +
-            '<div class="qc-bar"><div id="oh-qc-form-bar"></div></div>' +
-            '<div id="oh-qc-form-stats" class="qc-run-tally"></div>' +
+        '<div class="qc-body">' +
+        '<div class="qc-now-block">' +
+          '<div id="oh-qc-idle" class="qc-idle">Nothing running. Press Start auto-apply, or open the queue to add your own jobs.</div>' +
+          /* Live OptimHire run: where it is in its queue, as it applies. */
+          '<div id="oh-qc-run" class="qc-run" style="display:none">' +
+            '<div class="qc-run-top"><span id="oh-qc-run-label">OptimHire queue</span><b id="oh-qc-run-pos">0</b></div>' +
+            '<div class="qc-bar"><div id="oh-qc-run-bar"></div></div>' +
+            '<div id="oh-qc-run-tally" class="qc-run-tally"></div>' +
+            '<div id="oh-qc-run-tier" class="qc-run-tier" style="display:none"></div>' +
+          '</div>' +
+          /* What the automation is doing right now: the latest step, the form being
+             filled, and Skip. */
+          '<div id="oh-qc-live" class="qc-live" style="display:none">' +
+            '<div class="qc-live-top"><span id="oh-qc-now" class="qc-now">Starting…</span>' +
+              '<button id="oh-qc-skip" class="qc-mini" title="Skip the job being applied to now and go to the next one">Skip job</button></div>' +
+            '<div id="oh-qc-form" class="qc-form" style="display:none">' +
+              '<div class="qc-run-top"><span>Filling the form</span><b id="oh-qc-form-pct">0%</b></div>' +
+              '<div class="qc-bar"><div id="oh-qc-form-bar"></div></div>' +
+              '<div id="oh-qc-form-stats" class="qc-run-tally"></div>' +
+            '</div>' +
           '</div>' +
         '</div>' +
-        '<div class="qc-more" style="margin-top:12px">' +
-        '<div class="qc-row">' +
-          '<button id="oh-qc-open" class="qc-btn qc-primary">Open Queue Manager</button>' +
-          '<button id="oh-qc-debug" class="qc-btn qc-square" title="Debug log" aria-label="Debug log">' + ICON.log + '</button>' +
+
+        '<div class="qc-pane qc-pane-run" role="tabpanel" aria-labelledby="oh-qc-tab-run">' +
+          '<div id="oh-qc-truth" class="qc-foot"></div>' +
+          '<div class="qc-group"><h3>The page you are on</h3>' +
+            '<div class="qc-row">' +
+              '<button id="oh-qc-fill" class="qc-btn" title="Fill the application on the tab you are viewing (works on any site)">' + ICON.bolt + 'Autofill</button>' +
+              '<button id="oh-qc-fillsubmit" class="qc-btn" title="Autofill this page and press its submit button">' + ICON.send + 'Fill and submit</button>' +
+            '</div></div>' +
+          '<div class="qc-group"><h3>Your own job list</h3>' +
+            '<div id="oh-qc-stats" class="qc-stats">' +
+              '<div class="qc-stat"><b id="oh-qc-pending">0</b><span>Pending</span></div>' +
+              '<div class="qc-stat qc-ok"><b id="oh-qc-applied">0</b><span>Applied</span></div>' +
+              '<div class="qc-stat qc-bad"><b id="oh-qc-failed">0</b><span>Failed</span></div>' +
+            '</div>' +
+            '<button id="oh-qc-open" class="qc-btn qc-primary">Open Queue Manager</button></div>' +
         '</div>' +
-        '<div class="qc-row">' +
-          '<button id="oh-qc-fill" class="qc-btn" title="Fill the application on the tab you are viewing (works on any site)">' + ICON.bolt + 'Autofill this page</button>' +
-          '<button id="oh-qc-fillsubmit" class="qc-btn qc-narrow" title="Autofill this page and press its submit button">' + ICON.send + 'Fill &amp; submit</button>' +
+
+        '<div class="qc-pane qc-pane-settings" role="tabpanel" aria-labelledby="oh-qc-tab-settings">' +
+          '<div class="qc-group"><h3>Your answers</h3><div class="qc-list">' +
+            '<button id="oh-qc-ko" class="qc-item" title="Work rights, sponsorship, relocation and years of experience are always answered with your true answers, per job country.">' +
+              '<span><b id="oh-qc-ko-title">Knockout answers</b><small id="oh-qc-ko-sub"></small></span>' + ICON.arrow + '</button>' +
+            '<button id="oh-qc-qamem" class="qc-item" title="Answers learned from applications confirmed as submitted. Review or forget them.">' +
+              '<span><b>Remembered answers</b><small id="oh-qc-qamem-sub">None yet</small></span>' + ICON.arrow + '</button>' +
+          '</div></div>' +
+          '<div class="qc-group"><h3>How it applies</h3><div class="qc-list">' +
+            '<button id="oh-qc-autofill" class="qc-item" role="switch" aria-checked="true" ' +
+              'title="Never on a page another autofill extension is applying on.">' +
+              '<span><b>Fill forms as I open them</b><small id="oh-qc-autofill-sub">On application pages of supported job sites</small></span><span class="qc-toggle"></span></button>' +
+            '<button id="oh-qc-prio" class="qc-item" role="switch" aria-checked="true" ' +
+              'title="One-page company sites (Greenhouse, Lever, Ashby, Workable, SmartRecruiters…), then sites that need an account (Workday, iCIMS, SuccessFactors…), company career sites, job boards (LinkedIn, Indeed…), and Reed last. Jobs you tick yourself on optimhire.com keep your order.">' +
+              '<span><b>Quickest sites first</b><small>Greenhouse and Lever, then Workday, job boards, Reed last</small></span><span class="qc-toggle"></span></button>' +
+            '<button id="oh-qc-tailor" class="qc-item" role="switch" aria-checked="false" ' +
+              'title="Off: your own CV, unchanged, on every job. On: OptimHire\'s runs use Optimize My Resume and your own list a copy of your CV ordered to the job. Workday always keeps your own CV.">' +
+              '<span><b>Tailor my CV to each job</b><small id="oh-qc-tailor-sub">Off: your own CV on every job</small></span><span class="qc-toggle"></span></button>' +
+          '</div></div>' +
         '</div>' +
-        '<div class="qc-sep"></div>' +
-        '<button id="oh-qc-ko" class="qc-ko" title="Work rights, sponsorship, relocation, years of experience… are always answered with your true answers, per job country. Wrong answers get applications rejected or ranked last.">' +
-          '<span><b id="oh-qc-ko-title">Knockout answers</b><small id="oh-qc-ko-sub">—</small></span>' + ICON.arrow + '</button>' +
-        /* One click: record everything (every tab, this panel, the service worker) and see it live. */
-        '<button id="oh-qc-audit" class="qc-ko" title="Records everything the automation does — every page, this panel and the background — for 8 hours, and opens the live log. Export it all as one file with ‘Export audit file’ below (passwords and login tokens are never included).">' +
-          '<span><b id="oh-qc-audit-title">Audit</b><small id="oh-qc-audit-sub">Record everything, see every log, export one file</small></span>' + ICON.arrow + '</button>' +
-        '<button id="oh-qc-master" class="qc-switch" role="switch" aria-checked="true" ' +
-          'title="Hard stop: makes the extension completely inert — no auto-clicking, no auto-submitting, no background loops — until you turn it back on">' +
-          '<span class="qc-switch-text"><b>Automation</b><small id="oh-qc-master-sub">Applies and submits for you</small></span><span class="qc-toggle"></span></button>' +
-        '<button id="oh-qc-prio" class="qc-switch" role="switch" aria-checked="true" ' +
-          'title="Order that saves the most time and reaches employers directly: one-page company ATS (Greenhouse, Lever, Ashby, Workable, SmartRecruiters…) first, then ATS that need an account (Workday, iCIMS, SuccessFactors…), company career sites, job boards (LinkedIn, Indeed…), and Reed last — for OptimHire\'s queue and the CSV Job Queue.">' +
-          '<span class="qc-switch-text"><b>Quickest ATS first</b><small>Greenhouse, Lever… → Workday… → boards → Reed last</small></span><span class="qc-toggle"></span></button>' +
-        '<button id="oh-qc-tailor" class="qc-switch" role="switch" aria-checked="false" ' +
-          'title="Off: your own CV, unchanged, on every job (OptimHire\'s Optimize My Resume step is skipped). On: OptimHire\'s runs use Optimize My Resume and CSV jobs a copy of your CV ordered to the job. Workday always keeps your own CV.">' +
-          '<span class="qc-switch-text"><b>Tailor CV to each job</b><small id="oh-qc-tailor-sub">Off — your own CV</small></span><span class="qc-toggle"></span></button>' +
-        '<button id="oh-qc-autofill" class="qc-switch" role="switch" aria-checked="true" ' +
-          'title="Fill application forms on ATS pages as you open them. Never on a page another autofill extension is applying on.">' +
-          '<span class="qc-switch-text"><b>Auto-fill on ATS pages</b><small id="oh-qc-autofill-sub">Fills forms on job sites you open</small></span><span class="qc-toggle"></span></button>' +
-        '<div class="qc-sep"></div>' +
-        /* Applications Account: the e-mail + password new accounts on application
-           sites are made with (Workday: one per employer) and signed in with. */
-        '<details class="qc-fold" id="oh-qc-acct-fold"><summary>Applications account<small>E-mail, phone and password for job sites</small>' + ICON.arrow + '</summary>' +
-        '<div class="qc-acct">' +
-          '<div class="qc-acct-sub">Used to create and sign in to accounts on application sites (each Workday employer needs one).</div>' +
-          '<div class="qc-acct-box">' +
-            '<div class="qc-acct-row"><label for="oh-qc-acct-email">Email</label>' +
-              '<div class="qc-acct-field">' +
-                '<div class="qc-acct-in"><input type="email" id="oh-qc-acct-email" autocomplete="off" spellcheck="false" placeholder="you@example.com"></div>' +
-                '<label class="qc-acct-check"><input type="checkbox" id="oh-qc-acct-useprofile">Use profile email</label>' +
-              '</div></div>' +
-            /* The phone every application form gets (Greenhouse requires one): yours if typed here. */
-            '<div class="qc-acct-row"><label for="oh-qc-acct-phone">Phone</label>' +
-              '<div class="qc-acct-field">' +
-                '<div class="qc-acct-in"><input type="tel" id="oh-qc-acct-phone" autocomplete="off" spellcheck="false" placeholder="+353 87 123 4567"></div>' +
-                '<div id="oh-qc-acct-phone-note" class="qc-acct-sub" style="margin:0"></div>' +
-              '</div></div>' +
-            '<div class="qc-acct-row"><label for="oh-qc-acct-pw">Password</label>' +
-              '<div class="qc-acct-field"><div class="qc-acct-in">' +
-                '<input type="password" id="oh-qc-acct-pw" autocomplete="new-password" spellcheck="false" placeholder="8+ chars, upper, lower, number, symbol">' +
-                '<button id="oh-qc-acct-eye" class="qc-acct-eye" type="button" title="Show / hide" aria-label="Show password">' +
-                  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" stroke="currentColor" stroke-width="1.3" fill="none"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>' +
-                '</button></div></div></div>' +
-            '<div class="qc-acct-row"><label for="oh-qc-acct-mail">Emails</label>' +
-              '<div class="qc-acct-field">' +
-                '<label class="qc-acct-check"><input type="checkbox" id="oh-qc-acct-mail">Read verification emails</label>' +
-                '<div class="qc-acct-sub" style="margin:0">Only emails from the site you are applying to, from the last few minutes: its one-time code, or its verify / password-reset link. Uses the Gmail signed in to this Chrome; nothing is sent anywhere or kept.</div>' +
-              '</div></div>' +
-          '</div>' +
-          '<div id="oh-qc-acct-saved" class="qc-acct-saved"></div>' +
-        '</div></details>' +
-        '<div class="qc-sep"></div>' +
-        '<div id="oh-qc-truth" class="qc-foot" title="OptimHire’s ‘X applied’ counter also counts skips. This counts real submission confirmations.">Results: — submitted · — skipped</div>' +
-        '<div class="qc-links">' +
-          '<button id="oh-qc-qamem" class="qc-link" title="Answers learned from applications confirmed as submitted. Review or forget them.">Remembered answers ' + ICON.arrow + '</button>' +
-          '<button id="oh-qc-auditx" class="qc-link" title="Download ONE file with everything: every log, each job and what happened, your settings, the details forms get, open tabs — for a full audit (passwords and login tokens removed)">' + ICON.down + 'Export audit file</button>' +
-          '<button id="oh-qc-export" class="qc-link" title="Download every job OptimHire\'s queue has handed out so far as one CSV — title, company, full job link, status, dates (opens in Excel / Sheets; re-importable into the Queue Manager)">' + ICON.down + 'Export CSV</button>' +
-        '</div></div>';
+
+        /* The e-mail + password new accounts on application sites are made with
+           (Workday: one per employer) and signed in with, and the phone forms get. */
+        '<div class="qc-pane qc-pane-account" id="oh-qc-acct-fold" role="tabpanel" aria-labelledby="oh-qc-tab-account">' +
+          '<p class="qc-acct-sub">Used to create and sign in to accounts on job sites. Each Workday employer needs its own.</p>' +
+          '<div class="qc-field"><label for="oh-qc-acct-email">Email</label>' +
+            '<div class="qc-acct-in"><input type="email" id="oh-qc-acct-email" autocomplete="off" spellcheck="false" placeholder="you@example.com"></div>' +
+            '<label class="qc-acct-check"><input type="checkbox" id="oh-qc-acct-useprofile">Use my profile email</label></div>' +
+          /* The phone every application form gets (Greenhouse requires one): yours if typed here. */
+          '<div class="qc-field"><label for="oh-qc-acct-phone">Phone</label>' +
+            '<div class="qc-acct-in"><input type="tel" id="oh-qc-acct-phone" autocomplete="off" spellcheck="false" placeholder="+353 87 123 4567"></div>' +
+            '<div id="oh-qc-acct-phone-note" class="qc-acct-sub"></div></div>' +
+          '<div class="qc-field"><label for="oh-qc-acct-pw">Password</label>' +
+            '<div class="qc-acct-in"><input type="password" id="oh-qc-acct-pw" autocomplete="new-password" spellcheck="false">' +
+              '<button id="oh-qc-acct-eye" class="qc-acct-eye" type="button" title="Show or hide" aria-label="Show password">' +
+                '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" stroke="currentColor" stroke-width="1.3" fill="none"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>' +
+              '</button></div>' +
+            '<div class="qc-acct-sub">8 or more characters, with upper and lower case, a number and a symbol.</div></div>' +
+          '<div class="qc-field"><label class="qc-acct-check"><input type="checkbox" id="oh-qc-acct-mail">Read verification emails</label>' +
+            '<div class="qc-acct-sub">Uses the Gmail signed in to this Chrome, and only messages from the site you are applying to. Nothing is kept.</div></div>' +
+          '<div id="oh-qc-acct-saved" class="qc-acct-saved" role="status"></div>' +
+        '</div>' +
+
+        '<div class="qc-pane qc-pane-tools" role="tabpanel" aria-labelledby="oh-qc-tab-tools">' +
+          '<div class="qc-group"><h3>Activity</h3><div class="qc-list">' +
+            /* One click: record everything (every tab, this panel, the service worker) and see it live. */
+            '<button id="oh-qc-audit" class="qc-item" title="Passwords and login tokens are never included.">' +
+              '<span><b id="oh-qc-audit-title">Record activity</b><small id="oh-qc-audit-sub"></small></span>' + ICON.arrow + '</button>' +
+            '<button id="oh-qc-debug" class="qc-item"><span><b>Activity log</b><small>Every step on every page</small></span>' + ICON.arrow + '</button>' +
+          '</div></div>' +
+          '<div class="qc-group"><h3>Downloads</h3><div class="qc-list">' +
+            '<button id="oh-qc-export" class="qc-item" title="Title, company, link, status and dates. Opens in Excel or Sheets, and can be imported into the Queue Manager.">' +
+              '<span><b>Jobs so far (CSV)</b><small id="oh-qc-export-sub">0 jobs</small></span>' + ICON.down + '</button>' +
+            '<button id="oh-qc-auditx" class="qc-item"><span><b>Full report</b><small>Logs, jobs and settings in one file, without passwords</small></span>' + ICON.down + '</button>' +
+          '</div></div>' +
+        '</div>' +
+        '</div>';
       /* Always append to <body> as a fixed overlay — never insert as a
          sibling of #__plasmo (that risked disturbing React). */
       document.body.appendChild(card);
@@ -3084,18 +3119,6 @@
           });
         } catch (_) {}
       }
-      var masterBtn = document.getElementById('oh-qc-master');
-      /* The same switch as the bar at the top of the panel (it also stops a run that is going). */
-      if (masterBtn) masterBtn.addEventListener('click', function () {
-        chrome.storage.local.get(['ohAutomationDisabled'], function (d) {
-          var turnOff = !(d && d.ohAutomationDisabled === true);   // toggle
-          if (window.__ohSetAutofillOff) { window.__ohSetAutofillOff(turnOff); return; }
-          var patch = { ohAutomationDisabled: turnOff };
-          if (turnOff) { patch.ohAutoApplyEngaged = false; patch.ohAutoApplyEngagedTs = 0; patch.ohJobQueueActive = false; }
-          chrome.storage.local.set(patch);
-        });
-      });
-
       var fillBtn = document.getElementById('oh-qc-fill');
       if (fillBtn) fillBtn.addEventListener('click', function () { autofillActiveTab(false); });
       var fillSubmitBtn = document.getElementById('oh-qc-fillsubmit');
@@ -3110,8 +3133,32 @@
       function setOpen(open) {
         card.classList.toggle('qc-open', !!open);
         if (collapse) collapse.setAttribute('aria-expanded', open ? 'true' : 'false');
+        var ct = document.getElementById('oh-qc-collapse-text');
+        if (ct) ct.textContent = open ? 'Close' : 'Settings';
         try { localStorage.setItem('ohQcOpen', open ? '1' : '0'); } catch (_) {}
       }
+      function setTab(name) {
+        card.setAttribute('data-tab', name);
+        card.querySelectorAll('.qc-tab').forEach(function (t) {
+          var on = t.dataset.go === name;
+          t.setAttribute('aria-selected', on ? 'true' : 'false');
+          t.tabIndex = on ? 0 : -1;
+        });
+        var body = card.querySelector('.qc-body');
+        if (body) body.scrollTop = 0;
+        try { localStorage.setItem('ohQcTab', name); } catch (_) {}
+      }
+      var tabs = card.querySelector('.qc-tabs');
+      tabs.addEventListener('click', function (e) { var t = e.target.closest('.qc-tab'); if (t) setTab(t.dataset.go); });
+      tabs.addEventListener('keydown', function (e) {
+        var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (!step) return;
+        var all = [].slice.call(tabs.children), next = all[(all.indexOf(document.activeElement) + step + all.length) % all.length];
+        setTab(next.dataset.go); next.focus();
+      });
+      var tab0 = 'run';
+      try { tab0 = localStorage.getItem('ohQcTab') || 'run'; } catch (_) {}
+      setTab(/^(run|settings|account|tools)$/.test(tab0) ? tab0 : 'run');
       var wasOpen = false;
       try { wasOpen = localStorage.getItem('ohQcOpen') === '1'; } catch (_) {}
       setOpen(wasOpen);
@@ -3129,7 +3176,8 @@
           if (!card.classList.contains('qc-open')) card._closedH = closedH;
           var st = document.getElementById('oh-qc-room');
           if (!st) { st = document.createElement('style'); st.id = 'oh-qc-room'; (document.head || document.documentElement).appendChild(st); }
-          var css = 'body{padding-bottom:' + Math.round(closedH + 20) + 'px!important;box-sizing:border-box}';
+          /* OptimHire's screen ends where the dock starts: one scrollbar, nothing hidden under it. */
+          var css = ':root{--oh-dock:' + Math.round(closedH) + 'px}body{padding-bottom:var(--oh-dock)!important;box-sizing:border-box}';
           if (st.textContent !== css) st.textContent = css;
         } catch (_) {}
       }
@@ -3160,7 +3208,7 @@
         if (!e.isTrusted) return;
         var b = e.target && e.target.closest && e.target.closest('button,[role="button"]');
         var t = b ? ((b.innerText || b.textContent || '') + '').replace(/\s+/g, ' ').trim() : '';
-        if (/^start\s+(auto[-\s]?applying|manually\s+applying)$/i.test(t)) _userStartTs = Date.now();
+        if (/^start\s+(auto[-\s]?|manually\s+)apply(ing)?$/i.test(t)) _userStartTs = Date.now();
       } catch (_) {}
     }, true);
 
@@ -3277,8 +3325,8 @@
        refresh never has to read the whole memory object. */
     var _qaCount = null;
     function paintQaCount() {
-      var el = document.getElementById('oh-qc-qamem');
-      if (el && _qaCount != null) el.innerHTML = 'Remembered answers <b style="color:var(--qc-text);font-weight:600">' + _qaCount + '</b>';
+      var el = document.getElementById('oh-qc-qamem-sub');
+      if (el && _qaCount != null) el.textContent = _qaCount ? _qaCount + ' saved from applications you sent' : 'None yet';
     }
     function setQaCount(mem) {
       _qaCount = (mem && typeof mem === 'object') ? Object.keys(mem).length : 0;
@@ -3291,7 +3339,7 @@
       if (!row || !sub || !window.OH_AUDIT) return;
       window.OH_AUDIT.status(function (st) {
         row.classList.toggle('qc-audit-on', st.on);
-        if (!st.on) { sub.textContent = 'Record everything, see every log, export one file'; return; }
+        if (!st.on) { sub.textContent = 'Off. Starts an 8 hour recording'; return; }
         var mins = Math.ceil(Math.max(0, st.until - Date.now()) / 60e3), h = Math.floor(mins / 60), m = mins % 60;
         sub.textContent = 'Recording — ' + (h ? h + 'h ' : '') + m + 'm left · ' + (st.entries + st.bgEntries) + ' entries · tap to see them';
       });
@@ -3307,8 +3355,10 @@
         row.classList.toggle('qc-ko-warn', !ok);
         t.textContent = ok ? 'Knockout answers' : 'Check your knockout answers';
         var where = ko && ko.workCountries && ko.workCountries.length ? 'Work rights: ' + [].concat(ko.workCountries).join(', ') + (ko.euWide ? ' + EU' : '') : '';
+        var st = document.getElementById('oh-qc-tab-settings');
+        if (st) st.classList.toggle('qc-attention', !ok);
         sub.textContent = ok ? (where || 'Set') + (fixes ? ' · ' + fixes + ' wrong answer' + (fixes === 1 ? '' : 's') + ' fixed' : '')
-                             : 'Work rights, relocation, years — wrong ones get you rejected';
+                             : 'Work rights, relocation and years. A wrong one gets you rejected';
       });
     }
 
@@ -3347,7 +3397,7 @@
             paintAudit();
             var tl = document.getElementById('oh-qc-tailor'), ts = document.getElementById('oh-qc-tailor-sub');
             if (tl) tl.setAttribute('aria-checked', d && d.ohTailorCv === true ? 'true' : 'false');
-            if (ts) ts.textContent = d && d.ohTailorCv === true ? 'On — Workday keeps your own CV' : 'Off — your own CV';
+            if (ts) ts.textContent = d && d.ohTailorCv === true ? 'On, except Workday, which keeps your own CV' : 'Off: your own CV on every job';
           } catch (_) {}
           _queueTier = (d && d.ohPreferAts !== false && d.ohQueueTier) || null;
           var map = (d && d.ohHarvestedJobs) || {};
@@ -3362,16 +3412,7 @@
             else if (oc === 'closed' || oc === 'error') other++;
           }
           var btn = document.getElementById('oh-qc-export');
-          if (btn) btn.lastChild.textContent = 'Export CSV (' + n + ')';
-          var mb = document.getElementById('oh-qc-master');
-          if (mb) {
-            chrome.storage.local.get(['ohAutomationDisabled'], function (dd) {
-              var off = !!(dd && dd.ohAutomationDisabled === true);
-              mb.setAttribute('aria-checked', off ? 'false' : 'true');
-              var sub = document.getElementById('oh-qc-master-sub');
-              if (sub) sub.textContent = off ? 'Off — the extension does nothing until you turn it on' : 'Applies and submits for you';
-            });
-          }
+          if (btn) { var bs = document.getElementById('oh-qc-export-sub'); if (bs) bs.textContent = n + ' job' + (n === 1 ? '' : 's') + ' from OptimHire’s queue'; }
           var truth = document.getElementById('oh-qc-truth');
           if (truth) {
             /* Hover: why jobs were skipped, most common first. */
@@ -3387,7 +3428,7 @@
               .map(function (k) { return why[k] + ' × ' + k; });
             truth.title = whyList.length ? 'Not submitted — why:\n' + whyList.join('\n') :
               'OptimHire’s ‘X applied’ counter also counts SKIPS. This shows how many actually got a real submission confirmation.';
-            truth.innerHTML = 'Results: ' +
+            truth.innerHTML = 'All runs: ' +
               '<b style="color:var(--qc-ok)">' + sub + ' submitted</b> · ' +
               '<b style="color:var(--qc-warn)">' + skip + ' skipped</b>' +
               (other ? ' · <span style="color:var(--qc-bad)">' + other + ' closed or errors</span>' : '');
@@ -3433,31 +3474,29 @@
   })();
 
   /* ── Autofill ON / OFF: one bar across the top of the panel ─────────────
-   * Always in view, above OptimHire's own screen: green "Autofill ON", red
-   * "Autofill OFF". One tap switches. Off stops everything at once (oh-bg.js 18):
+   * Always in view, above OptimHire's own screen. One tap switches. Off stops everything at once (oh-bg.js 18):
    * a run that is going is stopped, nothing fills, clicks, opens tabs or pops up
    * on pages, and the toolbar icon says OFF. The same switch is on the toolbar
-   * icon's right-click menu and Alt+Shift+O; the Job Queue card's "Automation"
-   * row is this switch too. */
+   * icon's right-click menu and Alt+Shift+O. */
   (function installAutofillBar() {
     var BAR_H = 46;
     var off = false, busy = false, noteTimer = null;
     var css = document.createElement('style');
     css.textContent =
       '#oh-autofill-bar{position:fixed;top:0;left:0;right:0;height:' + BAR_H + 'px;z-index:2147483647;display:flex;align-items:center;' +
-      'gap:10px;padding:0 12px;box-sizing:border-box;cursor:pointer;user-select:none;border:0;width:100%;text-align:left;' +
-      'font:600 14px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#fff;transition:background .2s}' +
-      '#oh-autofill-bar.on{background:#047857}#oh-autofill-bar.off{background:#b91c1c}' +
-      '#oh-autofill-bar:focus-visible{outline:3px solid #fde047;outline-offset:-3px}' +
-      '#oh-autofill-bar .oh-ab-text{flex:1;min-width:0}#oh-autofill-bar b{font-size:15px;letter-spacing:.02em}' +
-      '#oh-autofill-bar small{display:block;font-weight:500;font-size:11.5px;opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-      '#oh-autofill-bar .oh-ab-sw{flex:none;width:46px;height:26px;border-radius:13px;background:rgba(255,255,255,.35);position:relative}' +
-      '#oh-autofill-bar .oh-ab-sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .2s}' +
-      '#oh-autofill-bar.on .oh-ab-sw{background:rgba(255,255,255,.45)}#oh-autofill-bar.on .oh-ab-sw::after{left:23px}' +
+      'gap:10px;padding:0 16px;box-sizing:border-box;cursor:pointer;user-select:none;border:0;border-bottom:1px solid var(--oh-line);width:100%;text-align:left;' +
+      'font:500 13px/1.3 var(--oh-font);color:var(--oh-text);background:var(--oh-surface);transition:background .2s}' +
+      '#oh-autofill-bar.off{background:var(--oh-bad-soft);border-bottom-color:#f3c5ca}#oh-autofill-bar.off b{color:var(--oh-bad)}' +
+      '#oh-autofill-bar:focus-visible{outline:0;box-shadow:inset 0 0 0 2px var(--oh-blue)}' +
+      '#oh-autofill-bar .oh-ab-text{flex:1;min-width:0}#oh-autofill-bar b{font-weight:600}' +
+      '#oh-autofill-bar small{display:block;font-weight:400;font-size:11.5px;color:var(--oh-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '#oh-autofill-bar .oh-ab-sw{flex:none;width:36px;height:20px;border-radius:999px;background:var(--oh-off);position:relative;transition:background .2s}' +
+      '#oh-autofill-bar .oh-ab-sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(27,36,51,.25);transition:transform .2s}' +
+      '#oh-autofill-bar.on .oh-ab-sw{background:var(--oh-blue)}#oh-autofill-bar.on .oh-ab-sw::after{transform:translateX(16px)}' +
       'body{padding-top:' + BAR_H + 'px!important}' +
-      '.h-screen,[style*="height: 100vh"]{height:calc(100vh - ' + BAR_H + 'px)!important}' +
+      '.h-screen,[style*="height: 100vh"]{height:calc(100vh - ' + BAR_H + 'px - var(--oh-dock,0px))!important}' +
       /* The Job Queue card (docked at the bottom) grows up to just below the bar, never over it. */
-      '#oh-queue-card{max-height:min(72vh,calc(100vh - 20px - ' + BAR_H + 'px))!important}';
+      '#oh-queue-card{max-height:calc(100vh - 12px - ' + BAR_H + 'px)}';
     (document.head || document.documentElement).appendChild(css);
 
     var bar = document.createElement('button');
@@ -3471,9 +3510,9 @@
       bar.setAttribute('aria-checked', off ? 'false' : 'true');
       bar.title = off ? 'Autofill is off. Click to turn it on (also: right-click the toolbar icon, or Alt+Shift+O).'
                       : 'Autofill is on. Click to turn it off — everything stops at once.';
-      document.getElementById('oh-ab-title').textContent = off ? 'Autofill OFF' : 'Autofill ON';
+      document.getElementById('oh-ab-title').textContent = off ? 'Autofill is off' : 'Autofill is on';
       document.getElementById('oh-ab-sub').textContent = note ||
-        (off ? 'Nothing fills, clicks or pops up · tap to turn on' : 'Fills and applies for you · tap to turn off');
+        (off ? 'Nothing fills, clicks or opens' : 'Fills and applies for you');
     }
     function setOff(want) {
       if (busy) return;
@@ -3481,7 +3520,7 @@
       var done = false;
       var finish = function (r) {
         if (done) return; done = true; busy = false;
-        addLog(want ? 'Autofill OFF — everything stopped' + (r && r.stopped ? ' (the run was stopped)' : '') : 'Autofill ON', want ? '' : 'success');
+        addLog(want ? 'Autofill off, everything stopped' + (r && r.stopped ? ' (the run too)' : '') : 'Autofill on', want ? '' : 'success');
       };
       try {
         chrome.runtime.sendMessage({ type: 'OH_SET_AUTOMATION', off: want }, function (r) { void chrome.runtime.lastError; finish(r); });
@@ -3512,8 +3551,8 @@
       /* Start pressed while off: say why nothing happens. */
       var n = c.ohOffNote && c.ohOffNote.newValue;
       if (n && off) {
-        paint('Turn autofill on first — then press Start');
-        addLog('Autofill is off — turn it on (top bar) to start', 'error');
+        paint('Turn autofill on first, then press Start');
+        addLog('Autofill is off. Turn it on at the top to start', 'error');
         clearTimeout(noteTimer);
         noteTimer = setTimeout(function () { paint(); }, 6000);
       }
