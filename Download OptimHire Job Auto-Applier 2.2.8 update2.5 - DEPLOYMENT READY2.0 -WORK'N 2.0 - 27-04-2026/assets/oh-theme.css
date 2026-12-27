@@ -1,24 +1,29 @@
 /* oh-theme.css: one look for everything this build adds to OptimHire (the side panel's
-   dock, the Queue Manager and the activity log). Colours and font are OptimHire's own. */
+   dock, the Queue Manager and the activity log). Dark, as Max likes it; OptimHire's own screens follow in oh-dark.css. */
 :root {
+  color-scheme: dark;
   --oh-font: Lexend, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --oh-canvas: #f4f6f9;
-  --oh-surface: #ffffff;
-  --oh-raise: #f7f9fc;
-  --oh-line: #e3e8ef;
-  --oh-line-strong: #cbd3df;
-  --oh-text: #1b2433;
-  --oh-muted: #5f6b7e;
+  --oh-canvas: #0f1217;
+  --oh-surface: #171b22;
+  --oh-raise: #1f2530;
+  --oh-line: #2a313d;
+  --oh-line-strong: #3b4453;
+  --oh-text: #e8ecf3;
+  --oh-muted: #98a4b5;
   --oh-blue: #2563eb;
-  --oh-blue-dark: #1d4ed8;
-  --oh-blue-soft: #eaf1fe;
-  --oh-ok: #0b7a4b;
-  --oh-ok-soft: #e8f6ef;
-  --oh-warn: #a15c07;
-  --oh-warn-soft: #fdf5e6;
-  --oh-bad: #c02a37;
-  --oh-bad-soft: #fdeef0;
-  --oh-off: #c3cbd7;
-  --oh-ring: 0 0 0 3px rgba(37, 99, 235, .22);
-  --oh-shadow: 0 -6px 24px rgba(27, 36, 51, .12);
+  --oh-link: #7fb0ff;
+  --oh-line-hover: #56627a;
+  --oh-bad-line: #6b343c;
+  --oh-ok-line: #24573f;
+  --oh-blue-dark: #3b76f0;
+  --oh-blue-soft: #1a2740;
+  --oh-ok: #4cd694;
+  --oh-ok-soft: #13291f;
+  --oh-warn: #f0b54a;
+  --oh-warn-soft: #2d2413;
+  --oh-bad: #ff8790;
+  --oh-bad-soft: #331b20;
+  --oh-off: #4a5463;
+  --oh-ring: 0 0 0 3px rgba(96, 150, 255, .4);
+  --oh-shadow: 0 -8px 28px rgba(0, 0, 0, .5);
 }

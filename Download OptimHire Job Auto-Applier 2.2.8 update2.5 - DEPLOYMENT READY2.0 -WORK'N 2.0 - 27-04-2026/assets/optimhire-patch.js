@@ -10576,10 +10576,10 @@
       banner.style.cssText = `
         position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;
         max-width:min(92vw,440px);box-sizing:border-box;padding:9px 16px 9px 14px;border-radius:999px;
-        display:flex;align-items:center;gap:9px;background:#fff;border:1px solid #e3e8ef;
+        display:flex;align-items:center;gap:9px;background:#171b22;border:1px solid #2a313d;
         font:500 12.5px/1.35 Lexend,Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
-        color:#1b2433;white-space:nowrap;overflow:hidden;pointer-events:none;
-        box-shadow:0 6px 20px rgba(27,36,51,.16);
+        color:#e8ecf3;white-space:nowrap;overflow:hidden;pointer-events:none;
+        box-shadow:0 6px 20px rgba(0,0,0,.46);
       `;
       (document.body || document.documentElement).appendChild(banner);
     }
@@ -10968,54 +10968,54 @@
         *{box-sizing:border-box;margin:0;padding:0}
         :host{all:initial}
         .overlay{
-          width:320px;background:#fff;border:1px solid #e3e8ef;border-radius:14px;overflow:hidden;
-          box-shadow:0 12px 32px rgba(27,36,51,.18);user-select:none;
-          font:400 12.5px/1.45 Lexend,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#1b2433;
+          width:320px;background:#171b22;border:1px solid #2a313d;border-radius:14px;overflow:hidden;
+          box-shadow:0 12px 32px rgba(0,0,0,.48);user-select:none;
+          font:400 12.5px/1.45 Lexend,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#e8ecf3;
         }
         button{font:inherit;color:inherit;cursor:pointer}
-        button:focus-visible{outline:0;box-shadow:0 0 0 3px rgba(37,99,235,.22)}
+        button:focus-visible{outline:0;box-shadow:0 0 0 3px rgba(96,150,255,.4)}
         .overlay.minimized .ov-body{display:none}
         .overlay.minimized{width:auto}
 
         /* Header / drag handle */
-        .ov-header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 10px 10px 14px;cursor:move;border-bottom:1px solid #e3e8ef}
+        .ov-header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 10px 10px 14px;cursor:move;border-bottom:1px solid #2a313d}
         .overlay.minimized .ov-header{border-bottom:0}
         .ov-header-left{display:flex;align-items:center;gap:8px}
-        .ov-pulse{width:8px;height:8px;border-radius:50%;background:#0b7a4b;flex-shrink:0}
+        .ov-pulse{width:8px;height:8px;border-radius:50%;background:#4cd694;flex-shrink:0}
         .ov-pulse.paused{background:#e08a0b}
         .ov-title{font-size:13px;font-weight:600}
         .ov-header-btns{display:flex;gap:2px}
-        .ov-header-btns button{background:none;border:0;color:#5f6b7e;width:28px;height:28px;display:grid;place-items:center;border-radius:8px}
-        .ov-header-btns button:hover{background:#f1f4f8;color:#1b2433}
-        .ov-mini-badge{display:none;font-weight:500;color:#5f6b7e;white-space:nowrap}
+        .ov-header-btns button{background:none;border:0;color:#98a4b5;width:28px;height:28px;display:grid;place-items:center;border-radius:8px}
+        .ov-header-btns button:hover{background:#2a313d;color:#e8ecf3}
+        .ov-mini-badge{display:none;font-weight:500;color:#98a4b5;white-space:nowrap}
         .overlay.minimized .ov-mini-badge{display:inline}
 
         .ov-body{padding:14px}
         .ov-counter{font-size:15px;font-weight:600}
-        .ov-progress-track{height:6px;background:#e9edf3;border-radius:3px;margin:8px 0 12px;overflow:hidden}
+        .ov-progress-track{height:6px;background:#2a313d;border-radius:3px;margin:8px 0 12px;overflow:hidden}
         .ov-progress-fill{height:100%;border-radius:3px;transition:width .4s ease;background:#2563eb}
-        .ov-job-label{font-size:11.5px;color:#5f6b7e}
+        .ov-job-label{font-size:11.5px;color:#98a4b5}
         .ov-job-url{word-break:break-all;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-        .ov-status{margin:10px 0 12px;display:flex;align-items:center;gap:8px;color:#5f6b7e}
-        .ov-status-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;background:#0b7a4b}
-        .ov-status-dot.failed{background:#c02a37}
+        .ov-status{margin:10px 0 12px;display:flex;align-items:center;gap:8px;color:#98a4b5}
+        .ov-status-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;background:#4cd694}
+        .ov-status-dot.failed{background:#ff8790}
         .ov-status-dot.paused{background:#e08a0b}
-        .ov-stats{display:flex;margin-bottom:12px;border:1px solid #e3e8ef;border-radius:10px}
+        .ov-stats{display:flex;margin-bottom:12px;border:1px solid #2a313d;border-radius:10px}
         .ov-stat{flex:1;padding:8px 12px}
-        .ov-stat+.ov-stat{border-left:1px solid #e3e8ef}
+        .ov-stat+.ov-stat{border-left:1px solid #2a313d}
         .ov-stat-val{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
-        .ov-stat-val.s-done{color:#0b7a4b}
-        .ov-stat-val.s-fail{color:#c02a37}
+        .ov-stat-val.s-done{color:#4cd694}
+        .ov-stat-val.s-fail{color:#ff8790}
         .ov-stat-val.s-skip{color:#a15c07}
-        .ov-stat-lbl{font-size:11.5px;color:#5f6b7e}
+        .ov-stat-lbl{font-size:11.5px;color:#98a4b5}
 
         .ov-controls{display:flex;gap:8px}
-        .ov-btn{flex:1;height:34px;border:1px solid #cbd3df;border-radius:10px;background:#fff;font-weight:500}
-        .ov-btn:hover{background:#f7f9fc;border-color:#aab5c5}
-        .ov-btn-quit{color:#c02a37;border-color:#eab4ba}
-        .ov-btn-quit:hover{background:#fdeef0;border-color:#dd8f98}
+        .ov-btn{flex:1;height:34px;border:1px solid #3b4453;border-radius:10px;background:#171b22;font-weight:500}
+        .ov-btn:hover{background:#1f2530;border-color:#56627a}
+        .ov-btn-quit{color:#ff8790;border-color:#6b343c}
+        .ov-btn-quit:hover{background:#331b20;border-color:#ff8790}
 
-        .ov-done-msg{padding:4px 0;font-weight:600;color:#0b7a4b;display:none}
+        .ov-done-msg{padding:4px 0;font-weight:600;color:#4cd694;display:none}
         .overlay.all-done .ov-done-msg{display:block}
         .overlay.all-done .ov-controls,.overlay.all-done .ov-status{display:none}
       `;

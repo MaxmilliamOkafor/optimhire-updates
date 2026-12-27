@@ -40,22 +40,22 @@ export function renderOverlay(run: RunState) {
     document.body.appendChild(host);
   }
   if (!root) return;
-  const color = { running: "#2563eb", paused: "#e08a0b", review: "#2563eb", done: "#0b7a4b", error: "#c02a37", idle: "#8a95a6", filled: "#0b7a4b" }[run.status];
+  const color = { running: "#7fb0ff", paused: "#e08a0b", review: "#7fb0ff", done: "#4cd694", error: "#ff8790", idle: "#8a95a6", filled: "#4cd694" }[run.status];
   const last = run.log[run.log.length - 1]?.msg ?? "";
   root.innerHTML = `
     <style>
-      .box{font:400 12.5px/1.45 Lexend,Inter,system-ui,sans-serif;background:#fff;color:#1b2433;border:1px solid #e3e8ef;border-radius:14px;padding:12px 14px;width:310px;box-shadow:0 12px 32px rgba(27,36,51,.18)}
+      .box{font:400 12.5px/1.45 Lexend,Inter,system-ui,sans-serif;background:#171b22;color:#e8ecf3;border:1px solid #2a313d;border-radius:14px;padding:12px 14px;width:310px;box-shadow:0 12px 32px rgba(0,0,0,.48)}
       .top{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
       .dot{flex:none;width:8px;height:8px;border-radius:50%;background:${color}}
-      .msg{margin-top:4px;color:#5f6b7e;max-height:72px;overflow:auto}
+      .msg{margin-top:4px;color:#98a4b5;max-height:72px;overflow:auto}
       .row{display:flex;gap:8px;margin-top:10px}
       .row:empty{display:none}
-      button{font:inherit;font-weight:500;flex:1;height:32px;background:#fff;color:#1b2433;border:1px solid #cbd3df;border-radius:10px;padding:0 10px;cursor:pointer}
-      button:hover{background:#f7f9fc;border-color:#aab5c5}
-      button:focus-visible{outline:0;box-shadow:0 0 0 3px rgba(37,99,235,.22)}
+      button{font:inherit;font-weight:500;flex:1;height:32px;background:#171b22;color:#e8ecf3;border:1px solid #3b4453;border-radius:10px;padding:0 10px;cursor:pointer}
+      button:hover{background:#1f2530;border-color:#56627a}
+      button:focus-visible{outline:0;box-shadow:0 0 0 3px rgba(96,150,255,.4)}
       button.primary{background:#2563eb;color:#fff;border-color:#2563eb}
-      button.primary:hover{background:#1d4ed8;border-color:#1d4ed8}
-      .x{flex:none;width:26px;height:26px;padding:0;border:0;color:#5f6b7e}
+      button.primary:hover{background:#3b76f0;border-color:#3b76f0}
+      .x{flex:none;width:26px;height:26px;padding:0;border:0;color:#98a4b5}
     </style>
     <div class="box" role="status" aria-live="polite">
       <div class="top"><span class="dot"></span>Workday · ${LABELS[run.status] ?? run.status}<span style="flex:1"></span><button class="x" data-a="hide" aria-label="Hide">✕</button></div>

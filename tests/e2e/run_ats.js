@@ -175,7 +175,7 @@ const READ=()=>{
     const P=await ctx.newPage(); const logs=[]; P.on('console',m=>{const t=m.text(); if(/OH-Patch|error/i.test(t)) logs.push(t);}); P.on('pageerror',e=>logs.push('PAGEERR '+e.message));
     await P.goto(url);
     let v, prev='', stable=0;
-    for(let i=0;i<40;i++){ await sleep(1000); v=await P.evaluate(READ); const j=JSON.stringify(v); if(j===prev){ if(++stable>=6&&i>12) break; } else stable=0; prev=j; }
+    for(let i=0;i<40;i++){ await sleep(1000); v=await P.evaluate(READ); const j=JSON.stringify(v); if(j===prev){ /* nothing filled yet: a busy machine has not started, keep waiting (40 s at most) */ if(++stable>=6&&i>12&&Object.values(v||{}).some(x=>x&&String(x).trim())) break; } else stable=0; prev=j; }
     const miss=[];
     for(const f of [...CHOICE,...EEO]) if(!f.want.test(v[f.k]||'')) miss.push(`${f.k}="${v[f.k]||''}"`);
     const ids=s.ids||{};

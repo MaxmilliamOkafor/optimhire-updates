@@ -5,13 +5,13 @@
 <title>Activity log · OptimHire</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="../assets/logo-128.png">
-<link rel="stylesheet" href="autofillZeroCredits.df89bfed.css">
+<link rel="stylesheet" href="autofillZeroCredits.df89bfed.css"><link rel="stylesheet" href="/assets/oh-dark.css">
 <link rel="stylesheet" href="../assets/oh-theme.css">
 <style>
   /* The side panel's look: assets/oh-theme.css. */
   :root {
     --bg: var(--oh-canvas); --bg2: var(--oh-surface); --bg3: var(--oh-raise); --text: var(--oh-text); --muted: var(--oh-muted);
-    --border: var(--oh-line); --accent: var(--oh-blue); --success: var(--oh-ok); --warn: var(--oh-warn); --danger: var(--oh-bad); --info: var(--oh-blue);
+    --border: var(--oh-line); --accent: var(--oh-blue); --success: var(--oh-ok); --warn: var(--oh-warn); --danger: var(--oh-bad); --info: var(--oh-link);
   }
   html { background: var(--bg); }
   * { box-sizing: border-box; }
@@ -34,12 +34,12 @@
     padding: 0 12px; border-radius: 10px; font-size: 12.5px; font-weight: 500; cursor: pointer;
     font-family: inherit;
   }
-  button:hover { background: var(--bg3); border-color: #aab5c5; }
+  button:hover { background: var(--bg3); border-color: var(--oh-line-hover); }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .btn-primary:hover { background: var(--oh-blue-dark); border-color: var(--oh-blue-dark); }
-  .btn-danger { color: var(--danger); border-color: #eab4ba; }
-  .btn-danger:hover { background: var(--oh-bad-soft); border-color: #dd8f98; }
+  .btn-danger { color: var(--danger); border-color: var(--oh-bad-line); }
+  .btn-danger:hover { background: var(--oh-bad-soft); border-color: var(--oh-bad); }
   input[type=text], select {
     background: var(--bg2); color: var(--text); border: 1px solid var(--border);
     height: 34px; padding: 0 10px; border-radius: 10px; border-color: var(--oh-line-strong); font-size: 12.5px; font-family: inherit;
@@ -99,8 +99,8 @@
     display: flex; justify-content: space-between; align-items: center;
   }
   .audit-bar { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; padding: 8px 12px; border-radius: 8px;
-               border: 1px solid var(--border, #2a2f3a); font-size: 12.5px; }
-  .audit-bar.on { border-color: #a9dcc3; background: var(--oh-ok-soft); }
+               border: 1px solid var(--border, #2a313d); font-size: 12.5px; }
+  .audit-bar.on { border-color: var(--oh-ok-line); background: var(--oh-ok-soft); }
   .audit-bar.off { border-color: var(--oh-line); background: var(--oh-raise); }
   .audit-bar span { flex: 1; }
   .toast {
