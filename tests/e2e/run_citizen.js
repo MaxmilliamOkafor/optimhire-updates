@@ -23,10 +23,12 @@ const check = (ok, name, got) => { if (!ok) fails++; console.log((ok ? 'PASS ' :
   const t = async (q, opts, want, prof, note) => { const g = await ask(q, opts, prof); check(g === want, q.slice(0, 70) + (note || '') + ': ' + want, g); };
   await t(ADD, ['N/A', 'Yes', 'No'], 'N/A', null, ' (N/A offered, as the form asks after a No)');
   await t(ADD, YN, 'Yes');
-  for (const q of ['Do you hold dual citizenship?', 'Are you a citizen of more than one country?', 'Are you a US citizen?', 'Are you a U.S. citizen?', 'Are you an Irish citizen?', 'Are you a US Citizen, green card holder or a protected person under 8 USC 1324b?']) await t(q, YN, 'Yes');
-  for (const q of ['Are you a British citizen?', 'Are you a citizen, national or permanent resident of Iran, Cuba, North Korea or Syria?']) await t(q, YN, 'No');
+  for (const q of ['Are you a British citizen?', 'Are you a UK citizen?', 'Are you a UK national?', 'Do you hold British citizenship?', 'Do you hold more than one citizenship?', 'Do you hold dual citizenship?', 'Are you a citizen of more than one country?', 'Are you a US citizen?', 'Are you a U.S. citizen?', 'Are you an Irish citizen?', 'Are you a US Citizen, green card holder or a protected person under 8 USC 1324b?']) await t(q, YN, 'Yes');
+  for (const q of ['Are you a German citizen?', 'Are you a citizen, national or permanent resident of Iran, Cuba, North Korea or Syria?']) await t(q, YN, 'No');
   await t('Citizenship Status', ['Citizen (Ireland)', 'Citizen (United States)', 'Non EU Citizen'], 'Citizen (Ireland)');
   await t('What is your work authorization status?', ['No answer', 'U.S. Citizen/Permanent Resident', 'I have an ongoing application for a permit', 'Irish citizen'], 'Irish citizen');
+  await t('What is your work authorization status in the United Kingdom?', ['U.S. Citizen', 'Irish citizen', 'British citizen'], 'British citizen');
+  await t('What is your work authorization status in the United Kingdom?', ['U.S. Citizen', 'I need a visa', 'Irish citizen'], 'Irish citizen');
   await t('Do you hold dual citizenship?', YN, 'No', { country: 'France', citizenship: 'French' }, ' (a profile that states one)');
   await p.evaluate(() => window.__setCv({ work: ['Meta Platforms Inc', 'Accenture plc', 'Citigroup Inc'].map((company) => ({ company })) }));
   for (const q of ['Have you ever worked for Citi?', 'Have you previously been employed by Citigroup?', 'Have you ever worked for Citibank?', 'Have you ever worked for Meta?', 'Have you ever worked for Accenture Ltd or any of its affiliates?']) await t(q, YN, 'Yes', null, ' (CV names in full)');

@@ -3793,8 +3793,8 @@
   const KO_DEMONYM = { american: 'united states', british: 'united kingdom', irish: 'ireland', canadian: 'canada', australian: 'australia', german: 'germany', french: 'france', dutch: 'netherlands',
     spanish: 'spain', portuguese: 'portugal', italian: 'italy', polish: 'poland', swedish: 'sweden', swiss: 'switzerland', indian: 'india', nigerian: 'nigeria' };
   /* The countries you are a citizen of. Your profile's when it states any; OptimHire keeps none,
-     so it is your own answer (28 Dec 2026): Irish and US. */
-  const KO_OWN_CITIZENSHIPS = ['ireland', 'united states'];
+     so it is your own answer (28 Dec 2026): Irish, US and British. */
+  const KO_OWN_CITIZENSHIPS = ['ireland', 'united states', 'united kingdom'];
   function koNations() {
     const p = _koProfile || {};
     const t = [p.citizenship, p.nationality].map(x => String(x || '').trim()).filter(Boolean).join(' / ');
@@ -3855,7 +3855,9 @@
       if (!c) return null;
       return { kind: 'citizenship status', answer: c.of ? 'Citizen (' + c.of.replace(/\b[a-z]/g, x => x.toUpperCase()) + ')' : 'EU Citizen', why: 'your citizenship', pick: (opts) => {
         const own = opts.filter(o => /citizen|national/i.test(o) && !/\bnon\b|\bnot\b|resident|family/i.test(o));
-        const here = own.filter(o => koNamesCountry(o, c.of));
+        let here = own.filter(o => koNamesCountry(o, c.of));
+        /* No line for that one: another country you are a citizen of. */
+        for (const n of koNations()) if (!here.length) here = own.filter(o => koNamesCountry(o, n));
         return here.find(o => /^citizen\b/i.test(o)) || here[0] || (c.eu && own.find(o => /^(an? )?(eu|eea|european)\b/i.test(o) && !/\(/.test(o))) || null;
       } };
     }
@@ -3912,7 +3914,7 @@
        ADDITIONAL / second / dual citizenship, nationality or permanent
        residency, or one of a sanctioned country. These were answered "Yes"
        (any question with "citizenship" in it was), then always "No". Your
-       answer (28 Dec 2026): you hold two, Irish and US. */
+       answer (28 Dec 2026): Irish, US and British. */
     if (asks && KO_EXTRA_CITIZEN_RE.test(l)) {
       const two = yn(koNations().length > 1, 'other citizenship', 'your answer');
       if (KO_EXPORT_FOLLOWUP_RE.test(l)) two.pick = (opts) => opts.find(o => /^\s*(n\/?a|not applicable)\b/i.test(o)) || opts.find(o => optionMeans(o) === two.answer.toLowerCase()) || null;
@@ -3924,9 +3926,9 @@
                      !/without (the need for |requiring |needing )?(any |a )?(visa |employer |company )?sponsorship/.test(l);
     if (sponsorQ && !(authQ && /without/.test(l))) {
       const can = koCanWork(country);
-      return yn(can == null ? null : !can, 'sponsorship', where, { canWork: can });
+      return yn(can == null ? null : !can, 'sponsorship', where, { canWork: can, country });
     }
-    if (authQ) { const can = koCanWork(country); return yn(can, 'authorisation', where, { canWork: can }); }
+    if (authQ) { const can = koCanWork(country); return yn(can, 'authorisation', where, { canWork: can, country }); }
     /* "Are you a Canadian citizen?" / "Do you hold a green card?": the
        fallback said "Yes" to every one, which a background check then
        contradicts. Yes for a citizenship your profile has, No for another
@@ -4039,8 +4041,9 @@
     if (!ko.answer) return null;
     if ((ko.kind === 'authorisation' || ko.kind === 'sponsorship') && ko.canWork != null) {
       /* "U.S. Citizen" and "Irish citizen" on one list: the one for the job's country, never the first. */
-      const n = koNations(), j = jobCountry(), of = n.includes(j) ? j : (EU_EEA.includes(j) || j === 'united kingdom' || !j) ? n.find(c => EU_EEA.includes(c)) : '';
-      const own = ko.canWork && of ? opts.filter(o => /citizen|national|passport/i.test(o) && !/\b(non|not)\b/i.test(o) && koNamesCountry(o, of)) : [];
+      const n = koNations(), j = ko.country || jobCountry(), eu = (EU_EEA.includes(j) || j === 'united kingdom' || !j) ? n.find(c => EU_EEA.includes(c)) : '';
+      const names = (of) => ko.canWork && of ? opts.filter(o => /citizen|national|passport/i.test(o) && !/\b(non|not)\b/i.test(o) && koNamesCountry(o, of)) : [];
+      const at = n.includes(j) ? names(j) : [], own = at.length ? at : names(eu);
       if (own.length && opts.filter(o => /citizen|passport/i.test(o)).length > 1) return own[0];
       const wants = ko.canWork ? ['A'] : ko.kind === 'sponsorship' ? ['S', 'N'] : ['N', 'S'];
       for (const w of wants) { const o = opts.find(x => koAuthState(x, ko.kind) === w); if (o) return o; }
