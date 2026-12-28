@@ -1,0 +1,37 @@
+/* Two citizenships (28 Dec 2026). OptimHire keeps no citizenship, so "Are you a US citizen?"
+   and "Do you hold dual citizenship?" were always No. The patch is run on a blank Greenhouse
+   page and asked through the hook the Workday engine uses.
+   Usage: node run_citizen.js <extension folder> */
+const fs = require('fs'), path = require('path');
+const { chromium } = require(require('child_process').execSync('npm root -g').toString().trim() + '/playwright/index.js');
+let fails = 0;
+const check = (ok, name, got) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ' → ' + JSON.stringify(got))); };
+(async () => {
+  const src = fs.readFileSync(path.join(process.argv[2], 'assets/optimhire-patch.js'), 'utf8')
+    .replace('window.__ohKnockout = ', 'window.__setProfile = (p) => { _koProfile = p; }; window.__setCv = (c) => { _koCv = c; }; window.__ohKnockout = ');
+  const b = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox'] });
+  const p = await b.newPage();
+  await p.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<title>Engineer</title><body></body>' }));
+  await p.goto('https://job-boards.greenhouse.io/acme/jobs/1');
+  await p.evaluate(() => {
+    const ev = { addListener() {} }, st = { get: (k, cb) => { if (typeof cb === 'function') cb({}); return Promise.resolve({}); }, set: (o, cb) => { if (cb) cb(); return Promise.resolve(); }, remove: () => Promise.resolve() };
+    window.chrome = { runtime: { id: 'x', getURL: (x) => x, sendMessage: (m, cb) => { if (typeof cb === 'function') cb(); return Promise.resolve(); }, onMessage: ev, getManifest: () => ({ version: '1' }) }, storage: { local: st, sync: st, session: st, onChanged: ev } };
+  });
+  await p.evaluate(src);
+  const ask = (q, opts, prof) => p.evaluate(([q, o, prof]) => { window.__setProfile(prof); return window.__ohKnockout(q, o); }, [q, opts, prof || { country: 'Ireland' }]);
+  const YN = ['Yes', 'No'], ADD = 'Do you hold an ADDITIONAL citizenship, nationality, or permanent residency of any other country that is NOT Iran, Cuba, Syria or North Korea?';
+  const t = async (q, opts, want, prof, note) => { const g = await ask(q, opts, prof); check(g === want, q.slice(0, 70) + (note || '') + ': ' + want, g); };
+  await t(ADD, ['N/A', 'Yes', 'No'], 'N/A', null, ' (N/A offered, as the form asks after a No)');
+  await t(ADD, YN, 'Yes');
+  for (const q of ['Do you hold dual citizenship?', 'Are you a citizen of more than one country?', 'Are you a US citizen?', 'Are you a U.S. citizen?', 'Are you an Irish citizen?', 'Are you a US Citizen, green card holder or a protected person under 8 USC 1324b?']) await t(q, YN, 'Yes');
+  for (const q of ['Are you a British citizen?', 'Are you a citizen, national or permanent resident of Iran, Cuba, North Korea or Syria?']) await t(q, YN, 'No');
+  await t('Citizenship Status', ['Citizen (Ireland)', 'Citizen (United States)', 'Non EU Citizen'], 'Citizen (Ireland)');
+  await t('What is your work authorization status?', ['No answer', 'U.S. Citizen/Permanent Resident', 'I have an ongoing application for a permit', 'Irish citizen'], 'Irish citizen');
+  await t('Do you hold dual citizenship?', YN, 'No', { country: 'France', citizenship: 'French' }, ' (a profile that states one)');
+  await p.evaluate(() => window.__setCv({ work: ['Meta Platforms Inc', 'Accenture plc', 'Citigroup Inc'].map((company) => ({ company })) }));
+  for (const q of ['Have you ever worked for Citi?', 'Have you previously been employed by Citigroup?', 'Have you ever worked for Citibank?', 'Have you ever worked for Meta?', 'Have you ever worked for Accenture Ltd or any of its affiliates?']) await t(q, YN, 'Yes', null, ' (CV names in full)');
+  for (const q of ['Have you ever worked for Citizens Bank?', 'Have you ever worked for Stripe?']) await t(q, YN, 'No');
+  await b.close();
+  console.log(fails ? fails + ' FAILED' : 'ALL PASS');
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.log('FAIL crashed ' + e.message); process.exit(1); });

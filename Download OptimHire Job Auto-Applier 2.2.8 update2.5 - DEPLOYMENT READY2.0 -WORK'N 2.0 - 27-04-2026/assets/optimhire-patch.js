@@ -3792,11 +3792,26 @@
   }
   const KO_DEMONYM = { american: 'united states', british: 'united kingdom', irish: 'ireland', canadian: 'canada', australian: 'australia', german: 'germany', french: 'france', dutch: 'netherlands',
     spanish: 'spain', portuguese: 'portugal', italian: 'italy', polish: 'poland', swedish: 'sweden', swiss: 'switzerland', indian: 'india', nigerian: 'nigeria' };
+  /* The countries you are a citizen of. Your profile's when it states any; OptimHire keeps none,
+     so it is your own answer (28 Dec 2026): Irish and US. */
+  const KO_OWN_CITIZENSHIPS = ['ireland', 'united states'];
+  function koNations() {
+    const p = _koProfile || {};
+    const t = [p.citizenship, p.nationality].map(x => String(x || '').trim()).filter(Boolean).join(' / ');
+    if (!t) return koCanon(p.country || '') === 'ireland' ? KO_OWN_CITIZENSHIPS.slice() : [];
+    const all = Object.keys(KO_DEMONYM).filter(k => new RegExp('\\b' + k + '\\b', 'i').test(t)).map(k => KO_DEMONYM[k]);
+    for (const x of t.split(/[,/;&]|\band\b/i)) { const c = koCountry(x); if (c) all.push(c); }
+    return [...new Set(all)];
+  }
+  /* The export-control follow-ups ("Do you hold an ADDITIONAL citizenship … that is NOT Iran,
+     Cuba…?"): the form asks for N/A after a No to the question before. */
+  const KO_EXPORT_FOLLOWUP_RE = /\bnot (iran|cuba|syria|north korea)\b/;
   /* Your citizenship: { eu, of: country or '' }, or null when your profile doesn't state one. An
      "EU Citizen" who lives in an EU country is read as that country's. */
   function koCitizenship() {
     const p = _koProfile || {};
     const t = [p.citizenship, p.nationality].map(x => String(x || '').trim()).filter(Boolean).join(' / ');
+    if (!t && koNations().length) { const n = koNations(), j = jobCountry(); return { eu: n.some(c => EU_EEA.includes(c)), of: n.includes(j) ? j : n[0] }; }
     if (!t || /\bnon[- ]?e[ue]\b/i.test(t)) return null;
     const dm = Object.keys(KO_DEMONYM).find(k => new RegExp('\\b' + k + '\\b', 'i').test(t));
     let of = dm ? KO_DEMONYM[dm] : koCountry(t);
@@ -3805,13 +3820,22 @@
     return of || eu ? { eu, of } : null;
   }
   const koNamesCountry = (o, c) => !!c && (koCountry(o) === c || Object.keys(KO_DEMONYM).some(k => KO_DEMONYM[k] === c && new RegExp('\\b' + k + '\\b', 'i').test(o)));
+  /* An employer under every name a form uses (28 Dec 2026): "Citigroup Inc" on the CV was
+     compared letter for letter, so "Have you ever worked for Citi?" came out No. */
+  function employerNames(company) {
+    const n = String(company || '').toLowerCase().replace(/[^a-z0-9&]+/g, ' ').replace(/\b(incorporated|inc|ltd|limited|llc|plc|gmbh|corp|corporation|co|company|group|holdings?|the)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    const same = [['citi', 'citigroup', 'citibank'], ['meta', 'meta platforms', 'facebook']].find((g) => g.includes(n));
+    return !n ? [] : same || [n];
+  }
   /* You worked there: a company on your CV, as whole words ("Citi" is not in "Citizens Bank"). */
   function koWorkAt(label) {
     const sp = (x) => ' ' + String(x || '').toLowerCase().replace(/\b(inc|ltd|llc|plc|gmbh|limited|group|corp(oration)?|company|co)\b\.?/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
     const l = sp(label), hosts = location.hostname.toLowerCase().split('.').map(h => h.replace(/[^a-z0-9]/g, ''));
     return ((_koCv && _koCv.work) || []).find(w => {
-      const n = sp(w.company), g = koSlug(w.company);
-      return n.trim().length >= 3 && (l.includes(n) || hosts.some(h => h === g || (g.length >= 5 && h.includes(g))));
+      return employerNames(w.company).some(name => {
+        const n = sp(name), g = koSlug(name);
+        return n.trim().length >= 3 && (l.includes(n) || hosts.some(h => h === g || (g.length >= 5 && h.includes(g))));
+      });
     }) || null;
   }
   /* What the employers' own Workday questions ask. Any length: Citi's relatives question runs
@@ -3837,9 +3861,9 @@
     }
     /* "US Citizen, green card holder or a protected person under 8 USC 1324b?": yes only if you are. */
     if (asks && /\b(us|u\.s\.|united states) citizen/.test(l) && /protected (person|individual)|1324b|refugee|asylee/.test(l) && !/authori[sz]ed|sponsor/.test(l)) {
-      return c ? yn(c.of === 'united states', 'US person', 'your profile') : null;
+      return c ? yn(c.of === 'united states' || koNations().includes('united states'), 'US person', 'your citizenship') : null;
     }
-    if (asks && /\b(citizens?|nationals?) of (another|any other|a second|more than one|multiple|two or more) countr/.test(l)) return yn(false, 'other citizenship', 'your answer');
+    if (asks && /\b(citizens?|nationals?) of (another|any other|a second|more than one|multiple|two or more) countr/.test(l)) return yn(koNations().length > 1, 'other citizenship', 'your answer');
     /* "Have you ever accepted an offer to work at X?" = did you work there. */
     if (asks && /\b(ever|previously|before)\b/.test(l) && /\b(accepted|signed)\b.{0,30}\boffer\b.{0,30}\b(work|employment|job|position|role|join|with|from|at)\b/.test(l)) {
       const w = koWorkAt(l);
@@ -3887,9 +3911,14 @@
     /* Citizenship questions that are not about the right to work: an
        ADDITIONAL / second / dual citizenship, nationality or permanent
        residency, or one of a sanctioned country. These were answered "Yes"
-       (any question with "citizenship" in it was), which opens follow-ups
-       like "in which country did you obtain it first?". Your answer: No. */
-    if (asks && (KO_EXTRA_CITIZEN_RE.test(l) || KO_SANCTIONED_CITIZEN_RE.test(l))) return yn(false, 'other citizenship', 'your answer');
+       (any question with "citizenship" in it was), then always "No". Your
+       answer (28 Dec 2026): you hold two, Irish and US. */
+    if (asks && KO_EXTRA_CITIZEN_RE.test(l)) {
+      const two = yn(koNations().length > 1, 'other citizenship', 'your answer');
+      if (KO_EXPORT_FOLLOWUP_RE.test(l)) two.pick = (opts) => opts.find(o => /^\s*(n\/?a|not applicable)\b/i.test(o)) || opts.find(o => optionMeans(o) === two.answer.toLowerCase()) || null;
+      return two;
+    }
+    if (asks && KO_SANCTIONED_CITIZEN_RE.test(l)) return yn(false, 'other citizenship', 'your answer');
     const authQ = /(authori[sz]ed|eligible|permitted|entitled|allowed) to (work|be employed|accept employment)|(legally|lawfully) able to work|right to work|work authori[sz]ation|work eligibility|employment eligibility|eligible for employment|lawfully (work|employed)|work permit\b|(have|hold) an? (valid |current )?(work |employment )?visa\b/.test(l);
     const sponsorQ = (/sponsor/.test(l) || (/\bvisa\b|h-?1b|immigration/.test(l) && /(require|need|will you|support|assist|transfer)/.test(l))) &&
                      !/without (the need for |requiring |needing )?(any |a )?(visa |employer |company )?sponsorship/.test(l);
@@ -3909,7 +3938,7 @@
         swedish: 'sweden', swiss: 'switzerland', indian: 'india', nigerian: 'nigeria', singaporean: 'singapore', 'south african': 'south africa', 'new zealand': 'new zealand', emirati: 'united arab emirates' };
       const dm = l.match(/\b(american|u\.s\.|us|british|uk|irish|canadian|australian|german|french|dutch|spanish|portuguese|italian|polish|swedish|swiss|indian|nigerian|singaporean|south african|new zealand|emirati)\s+(citizen|national|permanent resident)/);
       const of = /green card/.test(l) ? 'united states' : dm ? DEMONYM[dm[1]] : koCountry(raw);
-      const mine = [p.citizenship, p.nationality].map(x => koCanon(x || '')).filter(Boolean);
+      const mine = koNations().concat([p.citizenship, p.nationality].map(x => koCanon(x || '')).filter(Boolean));
       const home = koCanon(p.country || '');
       if (of && mine.includes(of)) return yn(true, 'citizenship', 'your profile');
       if (of && (mine.length || home) && of !== home) return yn(false, 'citizenship', 'your profile');
@@ -4009,6 +4038,10 @@
     if (ko.pick) return ko.pick(opts);
     if (!ko.answer) return null;
     if ((ko.kind === 'authorisation' || ko.kind === 'sponsorship') && ko.canWork != null) {
+      /* "U.S. Citizen" and "Irish citizen" on one list: the one for the job's country, never the first. */
+      const n = koNations(), j = jobCountry(), of = n.includes(j) ? j : (EU_EEA.includes(j) || j === 'united kingdom' || !j) ? n.find(c => EU_EEA.includes(c)) : '';
+      const own = ko.canWork && of ? opts.filter(o => /citizen|national|passport/i.test(o) && !/\b(non|not)\b/i.test(o) && koNamesCountry(o, of)) : [];
+      if (own.length && opts.filter(o => /citizen|passport/i.test(o)).length > 1) return own[0];
       const wants = ko.canWork ? ['A'] : ko.kind === 'sponsorship' ? ['S', 'N'] : ['N', 'S'];
       for (const w of wants) { const o = opts.find(x => koAuthState(x, ko.kind) === w); if (o) return o; }
       return null;
@@ -5948,13 +5981,14 @@
 
     if (/authoriz|eligible|work.*right|right.*work|legally.*work|permit.*work|legally.*authoriz|entitled.*work/.test(l))
                                                           return DEFAULTS.authorized;
-    /* An additional / dual citizenship, or one of a sanctioned country: No. */
-    if (KO_EXTRA_CITIZEN_RE.test(l) || KO_SANCTIONED_CITIZEN_RE.test(l)) return 'No';
+    /* An additional / dual citizenship: yours; one of a sanctioned country: No. */
+    if (KO_EXTRA_CITIZEN_RE.test(l)) return koNations().length > 1 ? 'Yes' : 'No';
+    if (KO_SANCTIONED_CITIZEN_RE.test(l)) return 'No';
     /* "Which country did you obtain citizenship in first?": your citizenship if your profile has one. */
     if (/(which|what) country\b.{0,60}\b(citizenship|nationality)|country of (citizenship|nationality)/.test(l)) return p.citizenship || p.nationality || '';
     /* US citizen: your profile's answer; "Yes" was claimed for everyone. */
     if (/\bu\.?s\.? citizen|citizen of the (us|u\.s\.|united states)|united states citizen|american citizen/.test(l))
-      return p.is_us_citizen || (p.country && !/united states|^usa?$|america/i.test(String(p.country)) ? 'No' : '');
+      return p.is_us_citizen || (koNations().includes('united states') ? 'Yes' : p.country && !/united states|^usa?$|america/i.test(String(p.country)) ? 'No' : '');
     if (/citizen|residency|permanent.?resident|green.?card|irish.?citizen|eu.?citizen/.test(l))
                                                           return 'Yes';
     if (/require.*sponsor|need.*visa|visa.*sponsor|future.*visa|work.*visa|need.*permit|sponsorship.*required|require.*visa/i.test(l))
@@ -9851,7 +9885,7 @@
     const l = label.toLowerCase();
     const opts = $$('option', sel).filter(o => o.value);
     const find = re => opts.find(o => re.test(o.text));
-    if (/citizenship\s*2|second citizenship|additional (citizenship|nationality)|other nationality/.test(l)) return null;
+    if (/citizenship\s*2|second citizenship|additional (citizenship|nationality)|other nationality/.test(l)) return koNations()[1] ? bestSelectOption(sel, koNations()[1].replace(/\b[a-z]/g, x => x.toUpperCase()), label) : null;
     if (/citizenship|nationality/.test(l)) return bestSelectOption(sel, p.citizenship || p.nationality || p.country, label);
     if (/gender|\bsex\b|ethnic|race|disabilit|veteran|sexual orientation/.test(l)) return find(/prefer not|decline|not to (say|disclose|answer)|do not wish|don[’']?t wish|rather not/i) || null;
     if (/conflict of interest|related to (an )?employee|relative|family member/.test(l)) return find(/^no\b/i) || null;
