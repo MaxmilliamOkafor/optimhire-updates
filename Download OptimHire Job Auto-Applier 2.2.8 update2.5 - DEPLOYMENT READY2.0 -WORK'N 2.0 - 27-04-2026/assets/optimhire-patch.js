@@ -2619,7 +2619,7 @@
       }
       return '';
     }
-    const PREFER_NOT_RE = /prefer not|decline|do not wish|don[’']?t wish|not to (say|answer|disclose)|rather not|choose not|i do not want/i;
+    const PREFER_NOT_RE = /^(?!\s*(?:yes\b|i(?:['’]| a)m an?\s|i have an?\s|i identify as\s|i belong\s))[\s\S]*?(?:prefer not|decline|do not wish|don[’']?t wish|not to (say|answer|disclose)|rather not|choose not|i do not want)/i;
     const EQUALITY_RE = /gender|transgender|sexual orientation|pronoun|disabilit|veteran|ethnic|\brace\b|religio|marital|\bsex\b|lgbt/i;
     function choosePill(q, pills, p) {
       const names = pills.map(b => txt(b).toLowerCase());
@@ -6613,7 +6613,7 @@
       const o = [/linkedin/, /job ?(board|site)/, /social (media|network)/, /online|internet/, /^other/].map(re => opts.find(x => re.test(t(x)))).find(Boolean);
       if (o) return o;
     }
-    return opts.find(o => /prefer not|rather not|decline|do(n't| not) (wish|want)|not (to )?(say|disclose|answer|specify)|choose not/.test(t(o))) ||
+    return opts.find(o => /^(?!\s*(?:yes\b|i(?:['’]| a)m an?\s|i have an?\s|i identify as\s|i belong\s))[\s\S]*?(?:prefer not|rather not|decline|do(n't| not) (wish|want)|not (to )?(say|disclose|answer|specify)|choose not)/.test(t(o))) ||
            opts.find(o => /^(n\/?a|not applicable)\b/.test(t(o))) ||
            (known ? opts.find(o => /^other\b|not (listed|in (the )?list)/.test(t(o))) : null) ||     // your answer isn't in the list
            (opts.length === 1 ? opts[0] : null) ||
