@@ -8,7 +8,7 @@ let fails = 0;
 const check = (ok, name, got) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ' → ' + JSON.stringify(got))); };
 (async () => {
   const src = fs.readFileSync(path.join(process.argv[2], 'assets/optimhire-patch.js'), 'utf8')
-    .replace('window.__ohKnockout = ', 'window.__setProfile = (p) => { _koProfile = p; }; window.__setCv = (c) => { _koCv = c; }; window.__ohKnockout = ');
+    .replace('window.__ohKnockout = ', 'window.__setProfile = (p) => { _koProfile = p; }; window.__setCv = (c) => { _koCv = c; }; window.__guess = guessValue; window.__ohKnockout = ');
   const b = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox'] });
   const p = await b.newPage();
   await p.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<title>Engineer</title><body></body>' }));
@@ -36,6 +36,12 @@ const check = (ok, name, got) => { if (!ok) fails++; console.log((ok ? 'PASS ' :
   await p.evaluate(() => window.__setCv({ work: ['Meta Platforms Inc', 'Accenture plc', 'Citigroup Inc'].map((company) => ({ company })) }));
   for (const q of ['Have you ever worked for Citi?', 'Have you previously been employed by Citigroup?', 'Have you ever worked for Citibank?', 'Have you ever worked for Meta?', 'Have you ever worked for Accenture Ltd or any of its affiliates?']) await t(q, YN, 'Yes', null, ' (CV names in full)');
   for (const q of ['Have you ever worked for Citizens Bank?', 'Have you ever worked for Stripe?']) await t(q, YN, 'No');
+  { // Isar Aerospace, 29 Dec 2026
+    const g = (q) => p.evaluate((q) => { const me = { country: 'Ireland', city: 'Dublin' }; window.__setProfile(me); return String(window.__guess(q, me) || ''); }, q);
+    for (const [q, want] of [['Country of birth', ''], ['In which country were you born?', ''], ['Select your citizenship(s) (both present and past)', 'Ireland'], ['Country', 'Ireland']]) { const a = await g(q); check(a === want, q + ': ' + (want || 'left blank'), a); }
+    const eng = fs.readFileSync(path.join(process.argv[2], 'assets/wd-engine.js'), 'utf8');
+    check(!/notify\("Workday autopilot needs you"/.test(eng), 'no "needs you" pop-up');
+  }
   await b.close();
   console.log(fails ? fails + ' FAILED' : 'ALL PASS');
   process.exit(fails ? 1 : 0);

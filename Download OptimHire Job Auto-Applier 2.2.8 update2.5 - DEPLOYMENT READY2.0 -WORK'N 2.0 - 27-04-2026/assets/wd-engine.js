@@ -3575,7 +3575,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         run.status = "paused";
         run.pauseReason = err.reason;
         ctx.log(`Paused: ${err.reason}`, "warn");
-        notify("Workday autopilot needs you", err.reason);
       } else {
         run.status = "error";
         run.pauseReason = err.message;

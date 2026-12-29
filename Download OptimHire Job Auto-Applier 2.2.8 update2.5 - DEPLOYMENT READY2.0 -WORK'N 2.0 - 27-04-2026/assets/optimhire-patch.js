@@ -934,6 +934,15 @@
         fallbackFirst = false;
       }
     }
+    /* German forms: "Are you severely disabled?" with only "Disabled" and "No selection". */
+    const _q = getLabel(input) || getLabel(ctl) || '';
+    if (/disabilit|\bdisabled\b/i.test(_q) && !/^(yes|i have a disab|disabled)/.test(want)) {
+      const none = opts.find(o => /^\W*(no selection|not specified|none|not disabled)\W*$/.test(txt(o)));
+      const rest = opts.filter(o => o !== none && txt(o));
+      if (none && rest.length === 1 && /^(yes,? )?(i am )?(severely |registered )?disabled$/.test(txt(rest[0]))) best = none;
+      else if (best && /^(yes,? )?(i am )?(severely |registered )?disabled$/.test(txt(best))) best = null;
+    }
+    if (BIRTH_PLACE_RE.test(_q)) fallbackFirst = false;
     /* Nothing matched a required question. The first option used to be
        taken whatever it said — "Afghanistan" for the country you live in,
        "Less than high school" for your education, the first university in
@@ -947,7 +956,33 @@
     const chosen = (best.textContent || '').trim();
     try { realClick(best); } catch (_) { try { best.click(); } catch (__) {} }
     await sleep(250);
+    await everyCitizenship(input, ctl, _q);
     return chosen;
+  }
+  /* A list that takes several citizenships gets all of yours, not only the first: the form asks for
+     "citizenship(s) (both present and past)" and has you declare it complete. Only a control that
+     shows its picks as chips, and only when what it holds is yours. */
+  async function everyCitizenship(input, ctl, q) {
+    try {
+      if (!/citizenship|nationalit/i.test(q) || ONE_CITIZEN_RE.test(q) || !ctl) return;
+      const land = t => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > 40 || /minor outlying|virgin|northern ireland/i.test(x) ? '' : koCountry(x); };
+      const chips = () => Array.from(ctl.querySelectorAll('[class*="multi-value__label" i],[class*="multiValueLabel" i]')).map(c => land(c.textContent) || '?');
+      if (!chips().length) return;
+      const mine = koNations();
+      if (mine.length < 2 || chips().some(c => !mine.includes(c))) return;
+      for (const c of mine) {
+        if (chips().includes(c)) continue;
+        let hit = null;
+        for (let i = 0; i < 4 && !hit; i++) {
+          if (!comboOptions(input).length) { try { realClick(ctl); input.focus(); } catch (_) {} await sleep(250); }
+          hit = comboOptions(input).find(o => land(o.textContent) === c) || null;
+        }
+        if (!hit) continue;
+        try { realClick(hit); } catch (_) { hit.click(); }
+        for (let i = 0; i < 6 && !chips().includes(c); i++) await sleep(60);
+      }
+      try { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); input.blur(); } catch (_) {}
+    } catch (_) {}
   }
   /* Answer every dropdown in `scope` that is required-but-empty, or has
      junk typed into its search box with nothing chosen. */
@@ -5833,9 +5868,15 @@
      bot"): yours to answer, never filled in — junk in it would sink the application. */
   const HUMAN_CHECK_RE = /\bnot (a |an )?(ro)?bot\b|\bprove\b.{0,40}\bhuman\b|\b(ro)?bots?\b.{0,30}auto.?appl|text encoded|\bdecode\b.{0,60}\b(secret|text|string|message)\b/i;
 
+  /* Where you were born is not where you live: "Country of birth" was answered from your address
+     (Isar Aerospace, live 29 Dec 2026). OptimHire keeps no birth place, so it is yours to answer. */
+  const BIRTH_PLACE_RE = /\b(country|city|town|place|state|county|region) of (your )?birth\b|\bbirth ?(country|place|city|town)\b|\b(where|(which|what) (country|city|town)) (were|was) you born\b/i;
+  const CITIZEN_LIST_RE = /^\W*(please )?((select|state|list|choose|enter|indicate|what (is|are)) )?(all )?(of )?(your )?(current )?(citizenship|nationality|nationalities)\b/i;
+  const ONE_CITIZEN_RE = /\b(birth|born|primary|main|first|second|secondary|additional|dual|other|status)\b|\d/i;
   function guessValue(label, p = {}, inputType = '') {
     /* Labels in other languages: read in English (see englishLabel). */
     const _en = englishLabel(label);
+    if (BIRTH_PLACE_RE.test(_en) || BIRTH_PLACE_RE.test(String(label || ''))) return '';
     if (/__nofill__/.test(_en) || HUMAN_CHECK_RE.test(String(label || ''))) return '';
     /* "Prefix" / "Salutation" (Mr / Ms / Mx): never your job title. */
     if (PREFIX_LABEL_RE.test(String(label || '')) || PREFIX_LABEL_RE.test(_en)) return prefixOf(p);
@@ -5846,6 +5887,8 @@
     const l = foldText(_en).replace(/[^a-z0-9]+/g, " ").trim();
     const fullName = `${p.first_name||''} ${p.last_name||''}`.trim();
 
+    /* "Select your citizenship(s) (both present and past)": left empty although yours are known. */
+    if (CITIZEN_LIST_RE.test(l) && !ONE_CITIZEN_RE.test(l) && !p.citizenship && !p.nationality && koNations().length) return koNations()[0].replace(/\b[a-z]/g, x => x.toUpperCase());
     /* "In which country did you obtain citizenship first?": your citizenship, or the list's "N/A". */
     if (/\b(which|what) country\b.{0,60}\b(citizenship|nationality|permanent residency)/.test(l)) return p.citizenship || p.nationality || '';
 
@@ -6081,7 +6124,7 @@
     // ── EEO / demographic ─────────────────────────────────────────────────
     if (/veteran|military|protected|armed.?forces/.test(l))
                                                           return DEFAULTS.veteran;
-    if (/disabilit|impair|accommodat/.test(l))            return DEFAULTS.disability;
+    if (/disabilit|impair|accommodat|\b(are you|do you|registered|severely|considered)\b.{0,40}\bdisabled\b/.test(l))            return DEFAULTS.disability;
     if (/\bgender\b|\bsex\b|sexual orientation|transgender/.test(l))                     return DEFAULTS.gender;
     if (/\bpronoun/.test(l))                              return DEFAULTS.pronouns;
     if (/ethnic|\brace\b|racial|hispanic|latino|latinx/.test(l)) return DEFAULTS.ethnicity;
@@ -9963,6 +10006,7 @@
       return find(/linkedin/i) || find(/job ?board|internet|online|website|career(s)? site/i) || find(/^other/i) || null;
     }
     if (/state|province|county|region/.test(l) && !/country/.test(l)) return p.state ? bestSelectOption(sel, p.state, label) : null;
+    if (BIRTH_PLACE_RE.test(l)) return null;
     if (/country/.test(l)) return p.country ? bestSelectOption(sel, p.country, label) : null;
     const g = guessValue(label, p, 'select');
     return g ? bestSelectOption(sel, g, label) : null;
