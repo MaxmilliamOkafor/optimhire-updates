@@ -3896,6 +3896,8 @@
         !/where (do|are) you|you (live|reside|located|based)|currently/.test(l)) return { kind: 'office', answer: '', why: 'where the job is', pick: koPlacePick };
     return null;
   }
+  const KO_OWN_LANGUAGES = ['english', 'french'];      // you said so (17 Dec 2026)
+  const KO_LANGUAGE_RE = /\b(english|french|spanish|german|italian|portuguese|dutch|flemish|polish|swedish|norwegian|danish|finnish|czech|slovak|hungarian|romanian|bulgarian|greek|turkish|russian|ukrainian|arabic|hebrew|hindi|japanese|korean|mandarin|cantonese|chinese|irish gaelic|catalan)\b/g;
   /* What a knockout question asks, and your answer to it. */
   function koAnswer(label) {
     const raw = String(label || '').replace(/\s+/g, ' ').replace(/\*+\s*$/, '').trim();
@@ -3958,9 +3960,21 @@
     if (/security clearance|clearance level|active clearance|\bsc clearance|\bdv clearance/.test(l)) return yn(f.clearance, 'security clearance', 'your answer');
     if (/non-?compete|non-?solicit|restrictive covenant|post-?employment (restriction|obligation|covenant)|(restrict|prevent|limit|prohibit)\w*\b.{0,60}\b(former|current|previous|past|prior) employer|\b(former|current|previous|past|prior) employer\b.{0,80}\b(restrict|prevent|prohibit)/.test(l)) return yn(f.nonCompete, 'non-compete', 'your answer');
     if (/(relatives?|family members?)\b.{0,60}\b(employ|work)|\b(employ|work)\w*\b.{0,60}\b(relatives?|family members?)\b|related to (anyone|an employee|someone|any employee)/.test(l)) return yn(f.relatives, 'relatives employed', 'your answer');
-    if (/\b(previously|ever|formerly|before)\b.{0,40}\b(employed|worked|work|been an? (employee|contractor))\b.{0,12}\b(by|for|at|with)\b|former employee|\bcurrent or former\b.{0,20}employee/.test(l)) {
+    if (/\b(previously|ever|formerly|before)\b.{0,40}\b(employed|worked|work|been an? (employee|contractor))\b.{0,12}\b(by|for|at|with)\b|former employee|\bcurrent or former\b.{0,20}employee|\b(are|were) you\b.{0,20}\b(a|an)\b.{0,20}\b(former|ex|past|previous|returning)\b[^?]{0,40}\b(employee|staff|colleague|associate|team member)\b/.test(l)) {
       const hit = !!koWorkAt(l);
       return yn(hit || !!f.previouslyEmployed, 'previously employed there', hit ? 'on your CV' : 'your answer');
+    }
+    /* A language you do not speak is never claimed: "Do you have at least bilingual Spanish level?"
+       (Alan on Ashby, live) went out as Yes. Yours: English and French. */
+    if (asks) {
+      const tongues = (l.match(KO_LANGUAGE_RE) || []).filter((x, i, a) => a.indexOf(x) === i);
+      if (tongues.some(x => x !== 'english') && /\b(speak\w*|spoken|written|fluen\w*|proficien\w*|bilingual|native|mother tongue|command|level|language|conversational|working knowledge)\b/.test(l) &&
+          !/\b(citizens?|nationals?|nationality|passport|market|customers?|clients?|willing|learn)\b/.test(l)) {
+        const said = JSON.stringify([(_koCv && _koCv.languages) || '', (_koProfile || {}).languages || '']).toLowerCase();
+        const has = x => KO_OWN_LANGUAGES.includes(x) || said.includes(x);
+        const any = new RegExp('\\b(' + tongues.join('|') + ')\\b[^.?]{0,20}\\bor\\b').test(l);
+        return yn(any ? tongues.some(has) : tongues.every(has), 'language', 'the languages you speak');
+      }
     }
     if (/(fluent|proficien\w*|business[- ]level|professional working)( in)? english|speak english|english (fluency|proficiency|language skills)/.test(l)) return yn(f.englishFluent, 'English', 'your answer');
     if (asks && /\bremote(ly)?\b/.test(l) && !/on-?site|office|hybrid/.test(l)) return yn(f.remote, 'remote', 'your answer');
@@ -5857,6 +5871,8 @@
        answered "Yes" and then filled a fake "current agency".) */
     if (/\b(are|were) you (currently |presently |now |a )?(an? )?(current |former |existing )?(employee|employed|staff|contractor|working)\b.{0,40}\b(of|by|at|for|with|within)\b|\bdo you (currently )?work (for|at|within)\b|\bhave you (ever |previously |already )?(worked|been employed|interned) (for|at|with|by)\b|\b(relatives?|family member)s?\b.{0,40}\b(employ|work)/.test(l))
       return 'No';
+    /* "Are you a former Motive Employee?": the company's name in the middle was missed, and Yes went in. */
+    if (/\b(are|were) you\b.{0,20}\b(a|an)\b.{0,20}\b(former|ex|past|previous|returning)\b[^?]{0,40}\b(employee|staff|colleague|associate|team member)\b/.test(l)) return koWorkAt(l) ? 'Yes' : 'No';
 
     /* Sponsorship FIRST: long wordings such as "…require sponsorship for
        employment visa status to work legally for our company?" also match
@@ -9177,7 +9193,8 @@
 
     // Ashby uses semantic input names and data attributes
     const ASHBY_MAP = {
-      '_systemfield_name':      () => `${p.first_name||''} ${p.last_name||''}`.trim(),
+      /* Some Ashby forms call this box "First name" and ask the last name beside it. */
+      '_systemfield_name':      (el) => /^\W*(first|given)\b/i.test(getLabel(el) || '') ? p.first_name : `${p.first_name||''} ${p.last_name||''}`.trim(),
       '_systemfield_email':     () => p.email,
       '_systemfield_phone':     () => p.phone,
       '_systemfield_linkedin':  () => p.linkedin_profile_url,
@@ -9188,7 +9205,7 @@
     for (const [name, valFn] of Object.entries(ASHBY_MAP)) {
       const el = $(`input[name="${name}"],textarea[name="${name}"]`);
       if (el && isVisible(el) && !el.value?.trim()) {
-        const v = valFn();
+        const v = valFn(el);
         if (v) { el.focus(); nativeSet(el, v); await sleep(50); }
       }
     }

@@ -25,6 +25,9 @@ const check = (ok, name, got) => { if (!ok) fails++; console.log((ok ? 'PASS ' :
   await t(ADD, YN, 'Yes');
   for (const q of ['Are you a British citizen?', 'Are you a UK citizen?', 'Are you a UK national?', 'Do you hold British citizenship?', 'Do you hold more than one citizenship?', 'Do you hold dual citizenship?', 'Are you a citizen of more than one country?', 'Are you a US citizen?', 'Are you a U.S. citizen?', 'Are you an Irish citizen?', 'Are you a US Citizen, green card holder or a protected person under 8 USC 1324b?']) await t(q, YN, 'Yes');
   for (const q of ['Are you a German citizen?', 'Are you a citizen, national or permanent resident of Iran, Cuba, North Korea or Syria?']) await t(q, YN, 'No');
+  // 29 Dec 2026: languages you do not speak, and a former employer named in the middle.
+  for (const q of ['Do you have at least bilingual Spanish level in both oral and written communication?', 'Are you fluent in German?', 'Are you fluent in English and German?', 'Do you speak Dutch?', 'Are you a former Motive Employee?']) await t(q, YN, 'No');
+  for (const q of ['Do you speak French fluently?', 'Are you fluent in English?', 'Are you fluent in French or Spanish?']) await t(q, YN, 'Yes');
   await t('Citizenship Status', ['Citizen (Ireland)', 'Citizen (United States)', 'Non EU Citizen'], 'Citizen (Ireland)');
   await t('What is your work authorization status?', ['No answer', 'U.S. Citizen/Permanent Resident', 'I have an ongoing application for a permit', 'Irish citizen'], 'Irish citizen');
   await t('What is your work authorization status in the United Kingdom?', ['U.S. Citizen', 'Irish citizen', 'British citizen'], 'British citizen');
