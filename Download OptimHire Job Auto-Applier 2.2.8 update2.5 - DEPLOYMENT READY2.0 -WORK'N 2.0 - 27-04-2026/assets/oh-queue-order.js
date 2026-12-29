@@ -12,7 +12,16 @@
  * (oh-bg.js, "ATS jobs first, Reed last") does the same for the next job it asks for.
  *
  * Runs in the page's own world (manifest "world": "MAIN") at document_start, before the
- * site's scripts. Off when "Quickest ATS first" is off (optimhire-patch.js marks the page
+ * site's scripts.
+ *
+ * The Search Jobs list (SearchJobController/matchingJobs) comes 20 jobs a page and scores job boards
+ * highest, so ordering one page is not enough: its page 1 was LinkedIn only. Each page is put together
+ * here from one search per group (Greenhouse, Workable, SmartRecruiters, Workday, Lever, Ashby, the
+ * other ATS, job boards, Reed): the same search, limited to that group's job sites. The groups never
+ * overlap, so nothing is lost, shown twice or added; the page numbers and the total stay the site's.
+ * If any of those searches fails, the site's own request goes out as it was.
+ *
+ * Off when "Quickest ATS first" is off (optimhire-patch.js marks the page
  * with data-oh-ats-first="0").
  */
 (function () {
@@ -106,11 +115,159 @@
     if (c !== '{' && c !== '[') return null;
     try { var r = reorder(JSON.parse(text), 0); return r ? JSON.stringify(r) : null; } catch (_) { return null; }
   }
+  var MATCH_RE = /\/SearchJobController\/matchingJobs\/?$/i;
   function wants(url) {
     try {
       var u = new URL(String(url || ''), location.href);
-      return /(^|\.)optimhire\.com$/i.test(u.hostname) && /\/api\//i.test(u.pathname);
+      return /(^|\.)optimhire\.com$/i.test(u.hostname) && (/\/api\//i.test(u.pathname) || MATCH_RE.test(u.pathname));
     } catch (_) { return false; }
+  }
+
+  /* ── The Search Jobs list, group by group ── */
+  var PAGE = 20, COUNT_TTL_MS = 10 * 60 * 1000;
+  var FIRST = [['greenhouse'], ['workable'], ['smartrecruiters'], ['workday'], ['lever'], ['ashby']];
+  /* What the site's "All Employer Website Jobs" box stands for (developers/getJobSiteList, 29 Dec 2026),
+     used until the site's own list has been read. */
+  var CAREER = ['greenhouse', 'breezyhr', 'jazzhr', 'manatal', 'jobvite', 'lever', 'gohire', 'ashby', 'rippling', 'bamboohr',
+    'paylocity', 'recruitee', 'recooty', 'comeet', 'smartrecruiters', 'freshteam', 'workable'];
+  var LAST = ['reed', 'efinancialcareers'];
+  var careerRead = null, counts = {};
+  function isList(v) { return Array.isArray(v); }
+  function low(v) { return String(v).trim().toLowerCase(); }
+  /* The groups for the job sites you ticked, or null when there is nothing to put in order. */
+  function groupsFor(filters, career) {
+    if (!filters || !isList(filters.jobsite_desktop)) return null;
+    var ticked = filters.jobsite_desktop.map(low).filter(Boolean);
+    var ats = Number(filters.career_jobsite_desktop) === 1 ? career.map(low) : [];
+    ticked.forEach(function (k) { if (k === 'workday' || career.map(low).indexOf(k) >= 0) ats.push(k); });
+    ats = ats.filter(function (k, i) { return ats.indexOf(k) === i; });
+    var boards = ticked.filter(function (k) { return ats.indexOf(k) < 0; });
+    if (!ats.length) return null;
+    var out = [], used = {};
+    FIRST.forEach(function (g) {
+      var have = g.filter(function (k) { return ats.indexOf(k) >= 0; });
+      if (have.length) { out.push(have); have.forEach(function (k) { used[k] = 1; }); }
+    });
+    var rest = ats.filter(function (k) { return !used[k]; });
+    if (rest.length) out.push(rest);
+    var b = boards.filter(function (k) { return LAST.indexOf(k) < 0; });
+    if (b.length) out.push(b);
+    LAST.forEach(function (k) { if (boards.indexOf(k) >= 0) out.push([k]); });
+    return out.length > 1 ? out : null;
+  }
+  function post(url, headers, body) {
+    return realFetch.call(window, url, { method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify(body) })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  }
+  function careerSites(url, headers, body) {
+    if (careerRead) return careerRead;
+    var u = url.replace(/SearchJobController\/matchingJobs.*$/i, 'developers/getJobSiteList');
+    careerRead = post(u, headers, { developer_id: body.developer_id, Auth_Token: body.Auth_Token }).then(function (d) {
+      var gs = d && d.data && d.data.job_site_groups, out = [];
+      (isList(gs) ? gs : []).forEach(function (g) { if (g && Number(g.is_career) === 1 && isList(g.sites)) out = out.concat(g.sites); });
+      return out.length ? out : CAREER;
+    }).catch(function () { careerRead = null; return CAREER; });
+    return careerRead;
+  }
+  /* The places and keywords you saved. After a reload the site searches with an older copy kept in the
+     profile (location_keyword, search_keyword) instead of the saved preferences, and it saves places
+     without their country code, which its search needs. Both are put right here. */
+  var isoOf = null;
+  function countryCode(name) {
+    if (!isoOf) {
+      isoOf = { uk: 'GB', 'great britain': 'GB', england: 'GB', usa: 'US', 'united states of america': 'US', 'czech republic': 'CZ', uae: 'AE' };
+      try {
+        var dn = new Intl.DisplayNames(['en'], { type: 'region' });
+        for (var a = 65; a < 91; a++) for (var b = 65; b < 91; b++) {
+          var c = String.fromCharCode(a, b), n = '';
+          if (/^(UK|EU|EZ|UN|XA|XB|QO|ZZ)$/.test(c)) continue;
+          try { n = dn.of(c); } catch (_) {}
+          if (n && n !== c && !isoOf[low(n)]) isoOf[low(n)] = c;
+        }
+      } catch (_) {}
+    }
+    return isoOf[low(name)] || '';
+  }
+  function withParts(place, old) {
+    if (isList(place.address_components) && place.address_components.length) return place;
+    for (var i = 0; i < old.length; i++) if (old[i] && place.place_id && old[i].place_id === place.place_id && isList(old[i].address_components)) return old[i];
+    var bits = String(place.name || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    var code = bits.length ? countryCode(bits[bits.length - 1]) : '';
+    if (!code) return place;
+    var parts = [{ long_name: bits[bits.length - 1], short_name: code, types: ['country', 'political'] }];
+    if (bits.length > 1) parts.unshift({ long_name: bits[0], short_name: bits[0], types: ['locality', 'political'] });
+    return Object.assign({}, place, { address_components: parts });
+  }
+  function savedSearch(body) {
+    var m = body.matching_job_filter, f = m && m.filters;
+    if (!f) return body;
+    var out = Object.assign({}, m), old = [];
+    try { old = typeof m.location_keyword === 'string' ? JSON.parse(m.location_keyword || '[]') : m.location_keyword || []; } catch (_) {}
+    if (!isList(old)) old = [];
+    var places = f.location_keywords;
+    if (typeof places === 'string') { try { places = JSON.parse(places); } catch (_) { places = null; } }
+    if (isList(places) && places.length) out.location_keyword = JSON.stringify(places.map(function (x) {
+      var y = withParts(x || {}, old); y = Object.assign({}, y); delete y.$$hashKey; return y; }));
+    if (isList(f.search_keywords) && f.search_keywords.length) out.search_keyword = f.search_keywords.join(',');
+    return Object.assign({}, body, { matching_job_filter: out });
+  }
+  function keyOf(body) {
+    var b = {};
+    for (var k in body) if (k !== 'pageIndex' && k !== 'Auth_Token' && k !== 'api_type' && k !== 'is_sort_by') b[k] = body[k];
+    return JSON.stringify(b);
+  }
+  /* One page of the list: {status, allData, count, …}, the shape the site expects. */
+  function orderedPage(url, headers, body) {
+    var page = Math.max(1, parseInt(body.pageIndex, 10) || 1), key = keyOf(body);
+    var again = body.api_type === 'rematch';
+    var first = null;
+    function search(group, n) {
+      var f = Object.assign({}, body.matching_job_filter);
+      f.filters = Object.assign({}, f.filters, { jobsite_desktop: group, career_jobsite_desktop: 0 });
+      return post(url, headers, Object.assign({}, body, { pageIndex: n, api_type: '', is_sort_by: '', matching_job_filter: f })).then(function (d) {
+        if (!d || !isList(d.allData) || isNaN(parseInt(d.count, 10))) throw new Error('not a job list');
+        return d;
+      });
+    }
+    /* New preferences ("rematch") and a new sort order are saved by the site's own request: that one goes first, whole. */
+    var saved = again || body.is_sort_by ? post(url, headers, body) : Promise.resolve(null);
+    return saved.then(function (d) {
+      first = d;
+      return careerSites(url, headers, body);
+    }).then(function (career) {
+      var groups = groupsFor(body.matching_job_filter && body.matching_job_filter.filters, career);
+      if (!groups) return null;
+      var known = counts[key], fresh = known && !again && page > 1 && Date.now() - known.ts < COUNT_TTL_MS && known.n.length === groups.length;
+      var pages = {};
+      var ready = fresh ? Promise.resolve(known.n) : Promise.all(groups.map(function (g, i) {
+        return search(g, 1).then(function (d) { pages[i + ':1'] = d; return parseInt(d.count, 10) || 0; });
+      })).then(function (n) { counts[key] = { n: n, ts: Date.now() }; return n; });
+      return ready.then(function (n) {
+        var from = (page - 1) * PAGE, to = page * PAGE, at = 0, wanted = [], total = 0;
+        n.forEach(function (c, i) {
+          var a = Math.max(from, at) - at, b = Math.min(to, at + c) - at;
+          if (b > a) for (var q = Math.floor(a / PAGE); q * PAGE < b; q++) wanted.push({ g: i, page: q + 1, a: Math.max(0, a - q * PAGE), b: Math.min(PAGE, b - q * PAGE) });
+          at += c; total += c;
+        });
+        return Promise.all(wanted.map(function (w) { return pages[w.g + ':' + w.page] || search(groups[w.g], w.page); })).then(function (got) {
+          var seen = {}, list = [];
+          got.forEach(function (d, i) {
+            d.allData.slice(wanted[i].a, wanted[i].b).forEach(function (j) { var id = String(j && (j.id || j.job_id)); if (!seen[id]) { seen[id] = 1; list.push(j); } });
+          });
+          if (!list.length && total > from) throw new Error('empty page');
+          return Object.assign({}, first || got[0] || {}, { status: got[0] ? got[0].status : 1, allData: list, count: total,
+            offset_result_start: total ? from + 1 : 0, offset_result_end: Math.min(to, total) });
+        });
+      });
+    });
+  }
+  function canOrder(url, text) {
+    if (!on() || typeof text !== 'string' || typeof realFetch !== 'function') return null;
+    try {
+      if (!MATCH_RE.test(new URL(url, location.href).pathname)) return null;
+      var b = JSON.parse(text);
+      return b && b.matching_job_filter && groupsFor(b.matching_job_filter.filters, CAREER) ? savedSearch(b) : null;
+    } catch (_) { return null; }
   }
 
   /* fetch */
@@ -145,9 +302,47 @@
   if (proto && rtDesc && rtDesc.get && rDesc && rDesc.get && rtDesc.configurable && rDesc.configurable) {
     var realOpen = proto.open;
     var urls = new WeakMap(), cooked = new WeakMap();
+    var asked = new WeakMap(), realSend = proto.send, realHeader = proto.setRequestHeader, realAbort = proto.abort;
     proto.open = function (method, url) {
-      try { urls.set(this, String(url || '')); cooked.delete(this); } catch (_) {}
+      try {
+        urls.set(this, String(url || '')); cooked.delete(this);
+        var was = asked.get(this); if (was) was.gone = true;
+        if (/^post$/i.test(method) && MATCH_RE.test(String(url).split(/[?#]/)[0])) asked.set(this, { open: arguments, headers: {} });
+        else asked.delete(this);
+      } catch (_) {}
       return realOpen.apply(this, arguments);
+    };
+    proto.setRequestHeader = function (k, v) {
+      var a = asked.get(this);
+      if (a) a.headers[k] = a.headers[k] ? a.headers[k] + ', ' + v : v;
+      return realHeader.apply(this, arguments);
+    };
+    proto.abort = function () {
+      var a = asked.get(this);
+      if (a && a.waiting) { a.gone = true; a.waiting = false; try { this.dispatchEvent(new ProgressEvent('abort')); } catch (_) {} }
+      return realAbort.apply(this, arguments);
+    };
+    proto.send = function (text) {
+      var a = asked.get(this), xhr = this, args = arguments;
+      var body = a && a.open[2] !== false ? canOrder(String(a.open[1]), text) : null;
+      if (!body) return realSend.apply(this, args);
+      a.waiting = true;
+      orderedPage(new URL(String(a.open[1]), location.href).href, a.headers, body).then(function (d) {
+        if (a.gone) return;
+        a.waiting = false;
+        if (!d) return realSend.apply(xhr, args);
+        /* The page's own request then reads the finished list, so its handlers run as usual. */
+        var u = URL.createObjectURL(new Blob([JSON.stringify(d)], { type: 'application/json' }));
+        xhr.addEventListener('loadend', function () { URL.revokeObjectURL(u); }, { once: true });
+        var type = xhr.responseType;
+        realOpen.call(xhr, 'GET', u, true); xhr.responseType = type;
+        urls.set(xhr, String(a.open[1]));
+        realSend.call(xhr);
+      }).catch(function () {
+        if (a.gone) return;
+        a.waiting = false;
+        realSend.apply(xhr, args);                      // the site's own request, as it was
+      });
     };
     var cook = function (xhr) {
       if (xhr.readyState !== 4 || !wants(urls.get(xhr))) return null;

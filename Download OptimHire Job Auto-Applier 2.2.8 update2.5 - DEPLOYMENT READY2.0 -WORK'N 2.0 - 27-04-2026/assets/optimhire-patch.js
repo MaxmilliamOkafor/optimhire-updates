@@ -3940,6 +3940,23 @@
   const KO_OWN_LANGUAGES = ['english', 'french'];      // you said so (17 Dec 2026)
   const KO_LANGUAGE_RE = /\b(english|french|spanish|german|italian|portuguese|dutch|flemish|polish|swedish|norwegian|danish|finnish|czech|slovak|hungarian|romanian|bulgarian|greek|turkish|russian|ukrainian|arabic|hebrew|hindi|japanese|korean|mandarin|cantonese|chinese|irish gaelic|catalan)\b/g;
   /* What a knockout question asks, and your answer to it. */
+  // Your own answer, 29 Dec 2026: you are not bound by any confidentiality, patent, non-compete or
+  // similar agreement. 'held' = the question asks whether you are bound by one, 'free' = whether you
+  // are free of them, '' = anything else (being asked to SIGN one is another question).
+  function agreementAsks(question) {
+    const q = String(question || '').toLowerCase().replace(/[\u2019']/g, '').replace(/[^a-z0-9?]+/g, ' ').trim();
+    if (!q || /^if\b/.test(q)) return '';
+    const strong = /\bnon ?(compet\w*|solicit\w*)\b|\brestrictive covenants?\b|\bgarden leave\b|\bpost ?employment (restriction|obligation|covenant)s?\b/.test(q);
+    const paper = /\b(agreements?|clauses?|covenants?|undertakings?|obligations?|contracts?|restrictions?|ndas?)\b/.test(q);
+    const topic = /\b(ndas?|non ?disclosure|confidentiality|secrecy|trade secrets?|patents?|inventions?|intellectual property)\b/.test(q);
+    const limits = paper && /\b((current|former|previous|past|prior|another|other|any|third) (or (current|former|previous|past|prior) )?(employers?|compan(y|ies)|organi[sz]ations?|part(y|ies)))\b/.test(q) &&
+      /\b(restrict|prevent|limit|prohibit|impair|interfere|affect|conflict)(s|ed|ing)?\b/.test(q);
+    if (!strong && !(topic && paper) && !limits) return '';
+    if (/\b(sponsor\w*|visas?|work permit|right to work|authori[sz]\w*|experience|experienced|familiar\w*|knowledge|relatives?|holidays?|vacations?|exclude|prior inventions?)\b/.test(q)) return '';
+    if (/\b(free (from|of)|not (currently |presently )?(bound|subject|(a )?party|restricted|under)|do not have any)\b/.test(q)) return /\bor (are |am )?not\b/.test(q) ? '' : 'free';
+    if (/\b(willing|willingness|prepared|happy|comfortable|agree|consent|acknowledge|understand|have (you )?read|accept|able to sign|required to sign|sign (a|an|our|the|this))\b|^(would|will|can|could) you\b/.test(q)) return '';
+    return /\b(bound|subject to|part(y|ies) to|signed|agreed to|entered into|under|restricted|restrict you|have|hold|covered by|obligated|obliged)\b/.test(q) ? 'held' : '';
+  }
   function koAnswer(label) {
     const raw = String(label || '').replace(/\s+/g, ' ').replace(/\*+\s*$/, '').trim();
     if (raw.length < 8 || raw.length > 2000) return null;
@@ -3947,6 +3964,8 @@
     const f = koFacts();
     const yn = (b, kind, why, extra) => (b == null ? null : Object.assign({ kind, answer: b ? 'Yes' : 'No', why }, extra || {}));
     const asks = /\?|^(are|do|does|will|would|can|could|is|have|has|did|were)\b/.test(l);
+    const held = agreementAsks(raw);
+    if (held) return yn(f.nonCompete == null ? null : (held === 'held') === !!f.nonCompete, 'agreements', 'your answer');
     const more = koAnswerMore(raw, l, f, asks, yn);
     if (more) return more;
     if (raw.length > 500) {

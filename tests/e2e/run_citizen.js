@@ -33,6 +33,40 @@ const check = (ok, name, got) => { if (!ok) fails++; console.log((ok ? 'PASS ' :
   await t('What is your work authorization status in the United Kingdom?', ['U.S. Citizen', 'Irish citizen', 'British citizen'], 'British citizen');
   await t('What is your work authorization status in the United Kingdom?', ['U.S. Citizen', 'I need a visa', 'Irish citizen'], 'Irish citizen');
   await t('Do you hold dual citizenship?', YN, 'No', { country: 'France', citizenship: 'French' }, ' (a profile that states one)');
+  { // Bound by no agreement (29 Dec 2026)
+    const HELD = [
+     "Are you bound by a continuing confidentiality or patent agreement or any agreements that contain a restrictive covenant including a non-compete, non-solicitation or non-disclosure?",
+     "Are you subject to a non-compete agreement?",
+     "Are you restricted by a non-competition clause?",
+     "Are you bound by any confidentiality agreement?",
+     "Are you currently bound by a confidentiality, non-disclosure or invention assignment agreement with a current or former employer?",
+     "Are you party to any non-disclosure agreement (NDA) with a previous employer?",
+     "Do you have any patent or invention assignment agreements with a former employer?",
+     "Do you have any agreements with current or former employers that would restrict your ability to work for us?",
+     "Have you signed a non-compete, non-solicit or confidentiality agreement with your current employer?",
+     "Are you under any contractual obligation or restrictive covenant that could limit your ability to perform this job?",
+     "Are you bound by any agreements, such as non-solicitation or trade secret agreements, that may affect your employment with us?",
+     "Are you subject to any post-employment restrictions?",
+     "Do you have a non-compete?"
+    ];
+    const FREE = [
+     "Are you free from any non-compete or restrictive covenant?",
+     "Can you confirm that you are not bound by any non-compete agreement?"
+    ];
+    const OTHER = [
+     "Are you willing to sign a confidentiality agreement?",
+     "Would you be willing to sign a non-disclosure agreement?",
+     "Are you willing to sign a non-compete agreement?",
+     "Do you agree to keep the interview process confidential?",
+     "Do you have experience drafting non-disclosure agreements?",
+     "Do you have experience with patent law?",
+     "If you are bound by a non-compete agreement, please describe it.",
+     "Do you have any prior inventions to exclude from the invention assignment agreement?"
+    ];
+    for (const q of HELD) await t(q, YN, 'No');
+    for (const q of FREE) await t(q, YN, 'Yes');
+    for (const q of OTHER.filter((x) => !/compet/.test(x))) await t(q, YN, null);
+  }
   await p.evaluate(() => window.__setCv({ work: ['Meta Platforms Inc', 'Accenture plc', 'Citigroup Inc'].map((company) => ({ company })) }));
   for (const q of ['Have you ever worked for Citi?', 'Have you previously been employed by Citigroup?', 'Have you ever worked for Citibank?', 'Have you ever worked for Meta?', 'Have you ever worked for Accenture Ltd or any of its affiliates?']) await t(q, YN, 'Yes', null, ' (CV names in full)');
   for (const q of ['Have you ever worked for Citizens Bank?', 'Have you ever worked for Stripe?']) await t(q, YN, 'No');
