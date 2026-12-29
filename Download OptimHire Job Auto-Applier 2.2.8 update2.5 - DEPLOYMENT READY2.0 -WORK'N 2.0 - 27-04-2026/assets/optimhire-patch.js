@@ -2163,7 +2163,10 @@
            country…?" are not address boxes: one was answered "Iran, Cuba, Syria or North Korea". */
         if (!lever && notAPlaceQuestion(lbl)) continue;
         if (!lever && isComboInput(el) && comboSelectedText(el) && !looksInvalid(el)) continue;
-        if (lever ? leverPicked(el) : (!isEmptyInput(el) && !looksInvalid(el))) continue;
+        /* A drawn list shows its pick beside the box: text still in the box was only typed,
+           never chosen ("Dublin" stood there and the city counted as empty). */
+        const typedOnly = !lever && !!el.closest('[class*="select__control" i]') && !comboSelectedText(el);
+        if (lever ? leverPicked(el) : (!typedOnly && !isEmptyInput(el) && !looksInvalid(el))) continue;
         if (lever) { out.push({ el, lbl: lbl.trim() || 'Location' }); continue; }
         const req = el.required || el.getAttribute('aria-required') === 'true' ||
                     !!el.closest('[class*="required"]');
@@ -2229,7 +2232,7 @@
       /* A place, not a building in it: "National University of Ireland, Galway"
          was picked for a Galway address. */
       const NOT_A_PLACE_RE = /\b(universit(y|ies)|college|school|academy|institute|campus|hospital|clinic|airport|station|hotel|stadium|park|centre|center|museum|library|church|ltd|limited|inc|llc|plc|gmbh|corporation|company|bank|office)\b/i;
-      const isPlace = o => !NOT_A_PLACE_RE.test((o.textContent || '').split(',')[0]);
+      const isPlace = o => !NOT_A_PLACE_RE.test((o.textContent || '').split(',')[0]) && !abroad(o.textContent, country);
       const matching = () => visibleOptions(el).filter(o => isPlace(o) && (o.textContent || '').toLowerCase().includes(want))
         .map((o, i) => ({ o, i, s: score(o) })).sort((a, b) => b.s - a.s || a.i - b.i).map(x => x.o);
       let opts = matching();
@@ -2288,7 +2291,7 @@
         const p = await getProfile();
         for (const t of targets) {
           let val = placeOnly(guessValue(t.lbl, p));
-          if (!val) val = `${(p && p.city) || 'Dublin'}, ${(p && p.country) || 'Ireland'}`;
+          if (!val) val = `${homeCity(p) || 'Dublin'}, ${(p && p.country) || 'Ireland'}`;
           await menuTurn(() => fillOne(t, val));
         }
       } catch (e) {
@@ -5335,12 +5338,48 @@
   /* The suggestion to pick for a place: the town itself first ("Galway, County Galway,
      Ireland"), then another place naming it — never a building in it. null when only
      buildings match (better left for you than a university as your city). */
+  /* A town of the same name abroad is not yours: "Dublin, Ohio, United States" was taken
+     for Dublin when it stood first or alone in the list. */
+  const COUNTRY_END_RE = /^(us|usa|united states( of america)?|canada|mexico|brazil|argentina|uk|united kingdom|great britain|england|scotland|wales|northern ireland|ireland|republic of ireland|france|germany|spain|portugal|italy|netherlands|belgium|switzerland|austria|sweden|norway|denmark|finland|poland|czechia|romania|greece|turkey|india|china|japan|singapore|australia|new zealand|south africa|nigeria|kenya|israel|united arab emirates|uae|philippines|jamaica|belarus)$/;
+  const SAME_LAND = { ie: 'ireland', irl: 'ireland', 'republic of ireland': 'ireland', uk: 'united kingdom', gb: 'united kingdom', 'great britain': 'united kingdom', england: 'united kingdom',
+    scotland: 'united kingdom', wales: 'united kingdom', 'northern ireland': 'united kingdom', us: 'united states', usa: 'united states', 'united states of america': 'united states', uae: 'united arab emirates' };
+  const landOf = (x) => { const c = String(x || '').toLowerCase().replace(/[.]/g, '').trim(); return SAME_LAND[c] || c; };
+  function abroad(text, country) {
+    const ps = String(text || '').replace(/\s+/g, ' ').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+    const last = ps.length > 1 ? ps[ps.length - 1] : '';
+    return !!country && COUNTRY_END_RE.test(last) && landOf(last) !== landOf(country);
+  }
+  /* Does this page ask for your postal address in boxes of its own? */
+  function addressPage() {
+    try {
+      let post = false, street = false;
+      for (const e of document.querySelectorAll('input,textarea')) {
+        if (/^(hidden|file|checkbox|radio|submit|button)$/i.test(e.type || '') || !e.getClientRects().length) continue;
+        const t = [e.labels && e.labels[0] && e.labels[0].textContent, e.getAttribute('aria-label'), e.name, e.id, e.placeholder].filter(Boolean).join(' ')
+          .replace(/([a-z])([A-Z0-9])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+        if (/\be ?mail\b/.test(t)) continue;
+        if (/\b(post ?code|postal( ?code)?|zip( ?code)?|eircode)\b/.test(t)) post = true;
+        else if (/\b(street|address)\b/.test(t)) street = true;
+        if (post && street) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+  /* Where you live, as a location question means it: Dublin for a home in Lucan, Co. Dublin.
+     City boxes of a postal address keep the town (they read p.city). */
+  function homeCity(p) {
+    const town = String((p && p.city) || '').split(',')[0].trim();
+    if (!town || landOf(p.country || 'Ireland') !== 'ireland') return town;
+    const county = [p.county, p.state].map(x => String(x || '').split(',')[0].replace(/^\s*(co\.?|county)\s+/i, '').trim()).find(x => /^(dublin|cork|galway|limerick|waterford)$/i.test(x));
+    if (county) return county;
+    return /^(lucan|swords|tallaght|blanchardstown|clondalkin|d[uú]n laoghaire|malahide|balbriggan|rathfarnham|dundrum|howth|skerries|castleknock|finglas|santry|sandyford|stillorgan|blackrock|dalkey|killiney|portmarnock)$/i.test(town) ? 'Dublin' : town;
+  }
   function bestPlaceOption(opts, val) {
     const parts = String(val || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
     const city = parts[0] || '', country = parts.length > 1 ? parts[parts.length - 1] : '';
     if (!city) return null;
     const t = o => (o.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const places = opts.filter(o => !NOT_A_PLACE_RE.test(t(o).split(',')[0]));
+    const places = opts.filter(o => !NOT_A_PLACE_RE.test(t(o).split(',')[0]) && !abroad(t(o), country));
     return places.find(o => t(o).startsWith(city + ',') && (!country || t(o).endsWith(country))) ||
            places.find(o => t(o) === city || t(o).startsWith(city + ',') || t(o).startsWith(city + ' ')) ||
            places.find(o => t(o).includes(city)) || null;
@@ -5606,7 +5645,7 @@
     const k = String(country || '').toLowerCase();
     if (!c) return '';
     if (/ireland|^ie$/.test(k) && !/northern/.test(k)) {
-      const IE = { dublin: 'Dublin', 'dun laoghaire': 'Dublin', swords: 'Dublin', tallaght: 'Dublin', cork: 'Cork', galway: 'Galway', limerick: 'Limerick', waterford: 'Waterford', kilkenny: 'Kilkenny', sligo: 'Sligo', athlone: 'Westmeath', drogheda: 'Louth', dundalk: 'Louth', navan: 'Meath', bray: 'Wicklow', wexford: 'Wexford', ennis: 'Clare', tralee: 'Kerry', letterkenny: 'Donegal', carlow: 'Carlow', naas: 'Kildare', maynooth: 'Kildare', mullingar: 'Westmeath', portlaoise: 'Laois', tullamore: 'Offaly' };
+      const IE = { dublin: 'Dublin', lucan: 'Dublin', 'dun laoghaire': 'Dublin', swords: 'Dublin', tallaght: 'Dublin', cork: 'Cork', galway: 'Galway', limerick: 'Limerick', waterford: 'Waterford', kilkenny: 'Kilkenny', sligo: 'Sligo', athlone: 'Westmeath', drogheda: 'Louth', dundalk: 'Louth', navan: 'Meath', bray: 'Wicklow', wexford: 'Wexford', ennis: 'Clare', tralee: 'Kerry', letterkenny: 'Donegal', carlow: 'Carlow', naas: 'Kildare', maynooth: 'Kildare', mullingar: 'Westmeath', portlaoise: 'Laois', tullamore: 'Offaly' };
       return IE[c] || '';
     }
     if (/united kingdom|^uk$|^gb$|england|scotland|wales|britain/.test(k)) {
@@ -5886,13 +5925,17 @@
        the form could never be submitted. */
     if (COUNTRY_ONLY_RE.test(_q))                         return p.country || 'Ireland';
     if (/^location$|\blocation\b|residence|where.*(based|live|located)|current.*(country|city)|country.*and.*city|city.*and.*country/.test(l)) {
-      if (p.location && placeOnly(p.location)) return placeOnly(p.location);
-      const _city = p.city || 'Dublin';
+      const _home = homeCity(p), _town = String(p.city || '').split(',')[0].trim();
+      const _said = p.location ? placeOnly(p.location) : '';
+      /* "Lucan, Ireland": your postal town, not the city the question means. */
+      const _first = _said.split(',')[0].trim(), _toCity = homeCity({ city: _first, country: p.country, county: _first.toLowerCase() === _town.toLowerCase() ? p.county : '', state: _first.toLowerCase() === _town.toLowerCase() ? p.state : '' });
+      if (_said && _toCity.toLowerCase() === _first.toLowerCase()) return _said;
+      const _city = (_said && _toCity) || _home || 'Dublin';
       const _ctry = p.country || 'Ireland';
       return `${_city}, ${_ctry}`;
     }
     if (/\bcity\b|current.?location|location.*city/.test(l))
-                                                          return p.city          || 'Dublin';
+                                                          return (addressPage() ? p.city : homeCity(p)) || 'Dublin';
     /* County / region: yours, else (Ireland, UK) the county of your city. */
     if (/\bcounty\b|^region\b/.test(l))                     return p.county || p.state || countyOf(p.city, p.country);
     if (/\b(state|province)\b/.test(l) && !/please state/.test(l))                         return p.state || (/ireland|united kingdom|^uk$|britain|england|scotland|wales/i.test(String(p.country || '')) ? countyOf(p.city, p.country) : '');
@@ -7023,7 +7066,7 @@
       ['#last_name,input[id*="last_name"],input[name*="last_name"]',       p.last_name],
       ['#email,input[type="email"],input[id*="email"]',                    p.email],
       ['#phone,input[type="tel"],input[id*="phone"]',                      p.phone],
-      ['input[id*="location"],input[name*="location"]',                    p.city || placeOnly(p.location) || ''],
+      ['input[id*="location"],input[name*="location"]',                    homeCity(p) || placeOnly(p.location) || ''],
       ['input[id*="linkedin"],input[name*="linkedin"]',                    p.linkedin_profile_url || ''],
       ['input[id*="website"],input[name*="website"],input[id*="portfolio"]', p.website_url || ''],
       ['input[id*="github"],input[name*="github"]',                        p.github_url || ''],
@@ -7033,6 +7076,7 @@
     for (const [sel, val] of GH_MAP) {
       if (!val) continue;
       const el = $(sel);
+      if (el && el.closest('[class*="select__control" i]')) continue;   // a list: picked from its options, not typed
       if (el && isVisible(el)) { el.focus(); nativeSet(el, val); await sleep(50); }
     }
 
@@ -9139,7 +9183,7 @@
       '_systemfield_linkedin':  () => p.linkedin_profile_url,
       '_systemfield_github':    () => p.github_url,
       '_systemfield_website':   () => p.website_url,
-      '_systemfield_location':  () => `${p.city||''}, ${p.country||''}`.replace(/^, |, $/,''),
+      '_systemfield_location':  () => `${homeCity(p)}, ${p.country||''}`.replace(/^, |, $/,''),
     };
     for (const [name, valFn] of Object.entries(ASHBY_MAP)) {
       const el = $(`input[name="${name}"],textarea[name="${name}"]`);
@@ -9509,7 +9553,7 @@
       ['input[id="last_name"],input[name="last_name"]',       p.last_name],
       ['input[id="email"],input[name="email"],input[type="email"]', p.email],
       ['input[id="phone"],input[name="phone"],input[type="tel"]',   p.phone],
-      ['input[id="location"],input[name="location"]',         `${p.city||''}, ${p.country||''}`.replace(/^, |, $/,'')],
+      ['input[id="location"],input[name="location"]',         `${homeCity(p)}, ${p.country||''}`.replace(/^, |, $/,'')],
       ['input[id="linkedin"],input[name="linkedin"]',         p.linkedin_profile_url || ''],
       ['input[id="website"],input[name="website"]',           p.website_url || ''],
       ['textarea[id="cover_letter"],textarea[name="cover_letter"]', generateCoverLetter(p)],
