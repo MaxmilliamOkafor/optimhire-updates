@@ -32,5 +32,12 @@ const site=https.createServer({key:fs.readFileSync(path.join(__dirname,'oh_key.p
   check(v.loc==='Dublin, Ireland'&&v.based==='Dublin, Ireland',`a saved location "Lucan, Ireland": "${v.loc}" / "${v.based}"`);
   v=await job(99,{city:'Dublin',country:'Ireland'});
   check(!v.loc,`only Dublins abroad on the list: left for you ("${v.loc||''}")`);
+  // LazyApply is filling this page: nothing is typed, picked or ticked here.
+  { const U='https://job-boards.greenhouse.io/striveworks/jobs/3', me={first_name:'Alex',last_name:'Example',email:'alex@test.test',city:'Dublin',country:'Ireland'};
+    await ctx.addInitScript(()=>{const m=()=>document.documentElement&&document.documentElement.setAttribute('data-lazyapply-run',String(Date.now())); m(); setInterval(m,1000);});
+    await set({ohWdSeeker:me,autoApplyState:{isActive:true,applicationDetails:{copilot_job_id:'P3',ats_name:'Greenhouse',seeker:me,source:{apply_now_url:U}}}});
+    const P=await ctx.newPage(); await P.goto(U); await sleep(15000);
+    const r=await P.evaluate(()=>({typed:window.__typed,first:(document.getElementById('first_name')||{}).value,q:(document.getElementById('q1')||{}).value,sent:!!window.__submitted}));
+    check(!r.typed.length&&!r.first&&!r.q&&!r.sent,'LazyApply is filling: OptimHire leaves every box alone '+JSON.stringify(r)); await P.close(); }
   await ctx.close(); site.close(); console.log(bad?bad+' FAILED':'ALL PASS'); process.exit(bad?1:0);
 })().catch(e=>{console.log('FAIL',e.message);process.exit(1);});

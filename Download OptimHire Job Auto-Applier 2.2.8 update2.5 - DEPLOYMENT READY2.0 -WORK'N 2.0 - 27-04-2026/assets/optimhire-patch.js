@@ -551,6 +551,9 @@
 
   function nativeSet(el, val) {
     if (!el || _masterOff) return false;
+    /* LazyApply (or Job Genie on LinkedIn) is filling this page: every helper below stays off it,
+       not only the ones that ask first. */
+    if (ownedByAnotherTool()) return false;
     /* Only boxes that hold text: typing "into" a checkbox / radio / button inserted the text
        into whichever box had focus before. */
     if (el.tagName === 'INPUT' && /^(checkbox|radio|button|submit|reset|image|file|range|color)$/i.test(el.type || '')) return false;
@@ -623,7 +626,7 @@
   /** Real pointer-events click sequence (unchanged proven behaviour). */
   function realClick(el) {
     if (!el || _masterOff || neverClick(el)) return;
-    if (navButton(el) && ownedByAnotherTool()) return;
+    if ((navButton(el) || (el.closest && el.closest('form,[role="option"],[role="listbox"]'))) && ownedByAnotherTool()) return;
     el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     el.dispatchEvent(new MouseEvent('mouseup',   { bubbles: true }));
@@ -2274,6 +2277,9 @@
       try {
         if (location.href !== _forUrl) { _forUrl = location.href; _tries = 0; }
         if (_fillActive || wdEngineOwns()) return;
+        /* LazyApply is filling this page: typing here at the same time wiped its search, and the
+           city stayed empty or went back to the postal town. */
+        if (ownedByAnotherTool()) return;
         if (!(await isAutomationActive())) return;
         /* Only rescue fields on the tab that is actually the current job. */
         if (!(await isActiveJobTab())) return;
