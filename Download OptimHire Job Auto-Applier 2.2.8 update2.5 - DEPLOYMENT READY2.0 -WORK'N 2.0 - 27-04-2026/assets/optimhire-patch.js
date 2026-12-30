@@ -4448,6 +4448,10 @@
     };
     window.addEventListener('click', (e) => {
       if (replay || _koSelf || !e.target || !e.target.closest) return;
+      /* LazyApply or Job Genie is applying here: its press is never held. The press
+         let go afterwards was refused by navButton's own guard, so Submit never
+         happened and LazyApply gave the job up (6 jobs, 30 Dec 2026). */
+      if (ownedByAnotherTool()) return;
       const b = e.target.closest('button,input[type="submit"],[role="button"],a');
       if (!b) return;
       const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
@@ -4456,7 +4460,7 @@
       hold(e, t, () => b.click());
     }, true);
     window.addEventListener('submit', (e) => {
-      if (replay || !koPageOk()) return;
+      if (replay || !koPageOk() || ownedByAnotherTool()) return;
       if (!_koFixP && !koScan().length) return;
       const form = e.target;
       hold(e, 'submit', () => (form.requestSubmit ? form.requestSubmit() : form.submit()));
