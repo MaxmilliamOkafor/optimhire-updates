@@ -7592,15 +7592,15 @@
    *                   policy forbids Workers, else plain timers.
    *   frozenMs()      time this tab spent frozen; the stuck watchdog does
    *                   not count it as "no progress".
-   *   setTimeout      while a job runs and the tab is hidden, short waits
-   *                   started by this extension's content scripts (OptimHire's
-   *                   filler included) run on the Worker clock. Only this
-   *                   extension's script world is touched, never the site's.
+   *   setTimeout, setInterval, requestAnimationFrame
+   *                   while a job runs and the tab is hidden, those of this
+   *                   extension's content scripts (OptimHire's filler
+   *                   included) run on that clock (assets/hidden-tab.js).
    * ─────────────────────────────────────────────────────────────────────── */
   const OH_CLOCK = (function () {
     const TOP = window.top === window.self;
-    const _setTimeout = window.setTimeout.bind(window);
-    const _clearTimeout = window.clearTimeout.bind(window);
+    const HID = window.__ohHidden || null;                       // assets/hidden-tab.js
+    const _setTimeout = HID ? HID.native.setTimeout : window.setTimeout.bind(window);
     const waiting = new Map();
     let worker = null, mode = 'timer', nextId = 1, frozen = 0, freezeAt = 0, held = false, jobActive = false;
 
@@ -7670,24 +7670,13 @@
       try { Promise.resolve(chrome.runtime.sendMessage({ type: 'OH_TAB_HOLD', hold: on })).catch(() => {}); } catch (_) {}
     }
 
-    if (TOP && worker) {
-      const fakeIds = new Map();
-      let fake = 1_000_000_000;
-      window.setTimeout = function (fn, ms, ...args) {
-        if (!jobActive || !document.hidden || !worker || typeof fn !== 'function') return _setTimeout(fn, ms, ...args);
-        const n = fake++;
-        fakeIds.set(n, after(ms, () => { fakeIds.delete(n); fn(...args); }));
-        return n;
-      };
-      window.clearTimeout = function (n) {
-        if (fakeIds.has(n)) { cancel(fakeIds.get(n)); fakeIds.delete(n); return; }
-        return _clearTimeout(n);
-      };
-    }
+    /* The extension's waits, repeating checks and frames in a hidden job tab (hidden-tab.js).
+       Also where the site forbids Workers (Greenhouse, Comeet): the background clock then. */
+    if (TOP && HID) HID.setClock({ after, cancel, on: () => jobActive && mode !== 'timer' });
 
     return {
       after, cancel, every, hold,
-      setJobActive(on) { jobActive = !!on; },
+      setJobActive(on) { jobActive = !!on; if (jobActive && HID) HID.wake(); },
       /* true when after() is not slowed in a hidden tab */
       unslowed: () => mode === 'worker' || (mode === 'sw' && jobActive),
       frozenMs: () => frozen + (freezeAt ? Date.now() - freezeAt : 0),

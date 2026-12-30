@@ -33,7 +33,7 @@ const srv=https.createServer({key:fs.readFileSync(path.join(__dirname,'oh_key.pe
       if(!id){ plain++; return J({status:1,data:app(JOBS[0])}); }                       // the real server: LinkedIn, whatever job site was asked for
       asked.push(id); return J({status:1,data:app(JOBS.find(j=>j.id===id))}); }
     if(/\/batches\/5\/action$/.test(P)){ actions.push(JSON.parse(t).action); return J({status:1,data:{}}); }
-    if(/\/batches\/5$/.test(P)) return J({status:1,data:Object.assign({},batch,{status:prog().done<4?'running':'complete',progress:prog()})});
+    if(/\/batches\/5$/.test(P)) return J({status:1,data:Object.assign({},batch,{status:batch.status==='paused'?'paused':prog().done<4?'running':'complete',progress:prog()})});
     if(P==='/api/v1/candidate/77') return J({status:1,data:{first_name:'Maxmilliam',last_name:'Okafor',email:'max@example.com',copilot_status:'PAID',matching_job_count:'476',free_left_credits:'0',is_copilot_automatic_apply_to_job:'1'}});
     if(/\/api\//.test(P)) return J({status:1,data:{}});
     r.writeHead(200,{'content-type':'text/html'}); r.end('<!doctype html><title>OptimHire</title><h1>Search Jobs</h1>');
@@ -120,5 +120,12 @@ const srv=https.createServer({key:fs.readFileSync(path.join(__dirname,'oh_key.pe
   check(s.lane.on,'the ATS tab goes on after the batch is through');
   await sw.evaluate(()=>chrome.storage.local.set({ohAutomationDisabled:true})); await sleep(2500); s=await st();
   check(!s.lane.on,'Autofill off stops it');
+  // 6. a batch the server paused while the panel still says "running": the button starts anyway
+  await sw.evaluate(()=>chrome.storage.local.set({ohAutomationDisabled:false})); await sleep(1500); batch.status='paused'; bs['1021']='pending';
+  const dead=await ctx.newPage(); await dead.goto('https://optimhire.com/d/search-jobs'); await sleep(1000);
+  await sw.evaluate(async()=>{const t=(await chrome.tabs.query({url:'https://optimhire.com/d/search-jobs*'})).pop(); await chrome.storage.local.set({copilotTabId:t.id,isAutoProcessStartJob:true,autoApplyBatch:{batch_id:5,mode:'fast'}});}); await sleep(800);
+  const n0=ctx.pages().length; await sp.evaluate(()=>new Promise(r=>chrome.runtime.sendMessage({type:'OH_TWO_START'},r))).then(r=>check(r&&r.ok===true,`a batch that is already paused does not block "Start both tabs" (${JSON.stringify(r)})`));
+  s=await st(); check(s.run.mode==='both'&&s.lane.on&&ctx.pages().length>=n0+2,'…both tabs open');
+  await sp.evaluate(()=>new Promise(r=>chrome.runtime.sendMessage({type:'OH_TWO_STOP'},r)));
   console.log(bad?`\n${bad} FAILED`:'\nALL PASS'); await ctx.close(); srv.close(); process.exit(bad?1:0);
 })().catch(e=>{console.error(e); process.exit(2);});

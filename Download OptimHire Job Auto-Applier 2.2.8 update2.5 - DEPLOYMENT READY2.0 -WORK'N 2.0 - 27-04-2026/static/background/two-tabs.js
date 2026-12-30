@@ -470,7 +470,22 @@
   /* ── start and stop ── */
   var userStop = 0;
   function linkedInSignedIn() { return new Promise(function (r) { try { chrome.cookies.get({ url: 'https://www.linkedin.com', name: 'li_at' }, function (c) { void chrome.runtime.lastError; r(!!(c && c.value)); }); } catch (_) { r(true); } }); }
-  function startBoth() {
+  /* A run that only looks alive: its tab is gone, or its batch was paused or ended by the server while
+     the panel still said "running" (batch 500, 30 Dec). It is cleared, so the button simply works. */
+  function clearDead() {
+    if (!mainLive) return Promise.resolve();
+    return Promise.all([tabGet(mainTab), get(['autoApplyBatch'])]).then(function (x) {
+      var id = (x[1].autoApplyBatch && x[1].autoApplyBatch.batch_id) || (run && run.batch);
+      if (!x[0]) return true;
+      return id ? api('/batches/' + encodeURIComponent(id)).then(function (d) { return !!d && d.status !== 'running'; }, function () { return false; }) : false;
+    }).then(function (dead) {
+      if (!dead) return null;
+      userStop = Date.now(); log('an earlier run that had already stopped was cleared');
+      return set({ isAutoProcessStartJob: false, isManuallyStartJob: false, isAutoApplyPaused: false }).then(function () { return remove(['autoApplyState', 'autoApplyBatch']); }).then(function () { mainLive = false; return wait(300); });
+    });
+  }
+  function startBoth() { return clearDead().then(startBoth1); }
+  function startBoth1() {
     if (off) return Promise.resolve({ ok: false, why: 'Autofill is off. Turn it on at the top of this panel.' });
     if (mainLive || lane.on) return Promise.resolve({ ok: false, why: 'A run is already going. Stop it first.' });
     toFirst({ action: 'GET_AUTH_COOKIES' });                                           // a fresh sign-in token
