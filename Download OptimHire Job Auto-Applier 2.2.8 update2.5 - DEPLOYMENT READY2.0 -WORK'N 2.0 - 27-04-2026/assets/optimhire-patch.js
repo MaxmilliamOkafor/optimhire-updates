@@ -3274,6 +3274,7 @@
           const tag = el.tagName;
           if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return '';
           if (el.dataset && el.dataset.ohHidden === '1') return '';
+          if (tag === 'MD-TAB-CONTENT' && !el.classList.contains('md-active')) return '';   // a tab out of sight: read once it is opened
           const at = order++;
           let own = '', all = '', long = false;
           for (let n = el.firstChild; n; n = n.nextSibling) {
@@ -3333,7 +3334,7 @@
         new _NativeMO(() => {
           if (pending) return;
           pending = true;
-          setTimeout(() => { pending = false; tick(); tryClickContinueWithFree(); }, 300);
+          setTimeout(() => { pending = false; tick(); tryClickContinueWithFree(); }, 1000);
         }).observe(document.body, { childList: true, subtree: true });
       } catch (_) {}
     }
