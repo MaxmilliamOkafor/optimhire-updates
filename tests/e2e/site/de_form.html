@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>Bewerbung – Software Engineer</title>
+<style>body{font-family:sans-serif;max-width:640px;margin:20px auto} label{display:block;margin-top:10px} .req::after{content:""} #pp{display:inline-block;width:18px;height:18px;border:1px solid #333;vertical-align:middle}</style>
+</head><body>
+<h1>Bewerbung: Software Engineer (m/w/d)</h1>
+<form id="application" action="/applications/jobs/123/create/" onsubmit="return false">
+  <label for="anrede">Anrede</label>
+  <select id="anrede" name="salutation"><option value="0">Bitte wählen</option><option value="1">Herr</option><option value="2">Frau</option><option value="3">Divers</option></select>
+  <label for="vn">Vorname</label><input id="vn" name="vorname">
+  <label for="nn">Nachname</label><input id="nn" name="nachname">
+  <label for="em">E-Mail-Adresse</label><input id="em" name="email_addr">
+  <label for="tel">Telefonnummer</label><input id="tel" name="telefon">
+  <label for="plz">PLZ</label><input id="plz" name="plz">
+  <label for="ort">Wohnort</label><input id="ort" name="ort">
+  <label for="gd">Geburtsdatum</label><input id="gd" name="geburtsdatum">
+  <label for="geh">Gehaltsvorstellung (brutto, monatlich)</label><input id="geh" name="gehalt">
+  <label for="sex">Geschlecht</label>
+  <select id="sex" name="geschlecht"><option value="">Bitte wählen</option><option value="m">männlich</option><option value="w">weiblich</option><option value="d">divers</option><option value="k">Keine Angabe</option></select>
+  <label for="travel">Sind Sie bereit, gelegentlich zu reisen?</label>
+  <select id="travel" name="q_travel"><option value="0">Bitte wählen</option><option value="1">Ja</option><option value="2">Nein</option></select>
+  <label for="crim">Have you ever been convicted of a criminal offence?</label>
+  <select id="crim" name="q_crim"><option value="0">Select…</option><option value="1">Yes</option><option value="2">No</option></select>
+  <fieldset><legend>Do you have a disability?</legend>
+    <input type="radio" name="dis" id="dis_y" value="1"><label for="dis_y" style="display:inline">Yes</label>
+    <input type="radio" name="dis" id="dis_n" value="2"><label for="dis_n" style="display:inline">No</label>
+    <input type="radio" name="dis" id="dis_x" value="3"><label for="dis_x" style="display:inline">I don't wish to answer</label>
+  </fieldset>
+  <fieldset><legend>Have you previously worked for this company?</legend>
+    <input type="radio" name="prev" id="prev_y" value="1"><label for="prev_y" style="display:inline">Yes</label>
+    <input type="radio" name="prev" id="prev_n" value="2"><label for="prev_n" style="display:inline">No</label>
+  </fieldset>
+  <label for="komm">Kommentar ✱</label><input id="komm" name="kommentar">
+  <label><input type="checkbox" id="dsgvo" name="dsgvo"> Ich habe die Datenschutzerklärung gelesen und stimme der Verarbeitung meiner Daten zu.</label>
+  <label><input type="checkbox" id="news" name="newsletter"> Newsletter abonnieren</label>
+  <label><input type="checkbox" id="alerts" name="alerts"> Keep me updated about similar jobs by email</label>
+  <div style="margin-top:10px"><span id="pp" role="checkbox" aria-checked="false" tabindex="0" aria-label="I accept the privacy policy"></span> I accept the privacy policy</div>
+</form>
+<script>
+  const pp = document.getElementById('pp');
+  pp.addEventListener('click', () => pp.setAttribute('aria-checked', pp.getAttribute('aria-checked') === 'true' ? 'false' : 'true'));
+</script>
+</body></html>

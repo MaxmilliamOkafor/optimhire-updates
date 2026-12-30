@@ -201,6 +201,7 @@ export type PageKind =
   | "review"
   | "submitted"
   | "candidateHome"
+  | "somethingWrong"
   | "unknown";
 
 export type RunStatus = "idle" | "running" | "paused" | "review" | "done" | "error" | "filled"; // [oh] filled: assist mode
@@ -235,6 +236,10 @@ export interface RunState {
   authAttempts: number;
   /** Account-creation attempts this run. */
   createAttempts: number;
+  /** [oh] "Verify your account" was answered with a password reset by email this run (tried once). */
+  verifyReset?: boolean;
+  /** [oh] A refused sign-in went to Create Account this run (tried once): there may be no account yet. */
+  recreate?: boolean;
   updatedAt: number;
 }
 

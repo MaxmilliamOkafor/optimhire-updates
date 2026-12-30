@@ -26,7 +26,7 @@ const LABELS: Record<string, string> = {
   done: "Submitted",
   error: "Error",
   idle: "Stopped",
-  filled: "Page filled — check it, then continue", // [oh]
+  filled: "Page filled, please check", // [oh]
 };
 
 export function renderOverlay(run: RunState) {
@@ -40,26 +40,27 @@ export function renderOverlay(run: RunState) {
     document.body.appendChild(host);
   }
   if (!root) return;
-  const color = { running: "#5bc08b", paused: "#e0a86a", review: "#c79a6a", done: "#5bc08b", error: "#e06a6a", idle: "#8892a8", filled: "#5bc08b" }[run.status];
+  const color = { running: "#7fb0ff", paused: "#e08a0b", review: "#7fb0ff", done: "#4cd694", error: "#ff8790", idle: "#8a95a6", filled: "#4cd694" }[run.status];
   const last = run.log[run.log.length - 1]?.msg ?? "";
   root.innerHTML = `
     <style>
-      .box{font:13px/1.4 system-ui,sans-serif;background:#171a24;color:#e6e9f2;border:1px solid #2a2f40;border-radius:10px;padding:10px 12px;width:300px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
-      .top{display:flex;align-items:center;gap:8px;font-weight:600}
-      .dot{width:8px;height:8px;border-radius:50%;background:${color}}
-      .msg{margin-top:6px;color:#c9cfdd;max-height:72px;overflow:auto}
-      .row{display:flex;gap:6px;margin-top:8px}
-      button{font:inherit;flex:1;background:#0f1115;color:#e6e9f2;border:1px solid #2a2f40;border-radius:6px;padding:4px 8px;cursor:pointer}
-      button.primary{background:#c79a6a;color:#1a1204;border-color:#c79a6a}
-      .x{flex:0;padding:0 6px;background:none;border:0;color:#8892a8}
+      .box{font:400 12.5px/1.45 Lexend,Inter,system-ui,sans-serif;background:#171b22;color:#e8ecf3;border:1px solid #2a313d;border-radius:14px;padding:12px 14px;width:310px;box-shadow:0 12px 32px rgba(0,0,0,.48)}
+      .top{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+      .dot{flex:none;width:8px;height:8px;border-radius:50%;background:${color}}
+      .msg{margin-top:4px;color:#98a4b5;max-height:72px;overflow:auto}
+      .row{display:flex;gap:8px;margin-top:10px}
+      .row:empty{display:none}
+      button{font:inherit;font-weight:500;flex:1;height:32px;background:#171b22;color:#e8ecf3;border:1px solid #3b4453;border-radius:10px;padding:0 10px;cursor:pointer}
+      button:hover{background:#1f2530;border-color:#56627a}
+      button:focus-visible{outline:0;box-shadow:0 0 0 3px rgba(96,150,255,.4)}
+      button.primary{background:#2563eb;color:#fff;border-color:#2563eb}
+      button.primary:hover{background:#3b76f0;border-color:#3b76f0}
+      .x{flex:none;width:26px;height:26px;padding:0;border:0;color:#98a4b5}
     </style>
     <div class="box" role="status" aria-live="polite">
-      <div class="top"><span class="dot"></span>Workday autopilot · ${LABELS[run.status] ?? run.status}<span style="flex:1"></span><button class="x" data-a="hide" aria-label="Hide">✕</button></div>
+      <div class="top"><span class="dot"></span>Workday · ${LABELS[run.status] ?? run.status}<span style="flex:1"></span><button class="x" data-a="hide" aria-label="Hide">✕</button></div>
       <div class="msg"></div>
-      <div class="row">
-        ${run.status === "paused" || run.status === "error" ? '<button class="primary" data-a="resume">Resume</button>' : ""}
-        ${run.status === "running" ? '<button data-a="stop">Stop</button>' : ""}
-      </div>
+      <div class="row">${run.status === "paused" || run.status === "error" ? '<button class="primary" data-a="resume">Resume</button>' : ""}${run.status === "running" ? '<button data-a="stop">Stop</button>' : ""}</div>
     </div>`;
   const msg = root.querySelector(".msg") as HTMLElement;
   msg.textContent = run.pauseReason || last;

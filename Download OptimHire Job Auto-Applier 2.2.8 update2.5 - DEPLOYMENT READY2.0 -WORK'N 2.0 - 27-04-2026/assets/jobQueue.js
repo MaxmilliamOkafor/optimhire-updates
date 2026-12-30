@@ -371,7 +371,7 @@
     const cur = el.value;
     const seen = new Set();
     for (const j of queue) if (j.ats) seen.add(j.ats);
-    const opts = ['<option value="all">All ATS</option>'];
+    const opts = ['<option value="all">All site types</option>'];
     [...seen].sort().forEach(a => opts.push(`<option value="${esc(a)}">${esc(a)}</option>`));
     el.innerHTML = opts.join('');
     if ([...seen].includes(cur)) el.value = cur;
@@ -613,7 +613,7 @@
     const conc = getConcurrency();
     setRunnerIndicator(true);
     await tellRunner({ type: 'OH_QUEUE_START', concurrency: conc });
-    toast(`Queue started — up to ${conc} job${conc > 1 ? 's' : ''} at a time, in background tabs. It keeps going if you close this page.`, 'success');
+    toast(`Queue started: up to ${conc} job${conc > 1 ? 's' : ''} at a time, in background tabs. It keeps going if you close this page.`, 'success');
     dbg('startQueue', { concurrency: conc, total: queue.length, pending: queue.filter(j => j.status === 'pending').length });
   }
 

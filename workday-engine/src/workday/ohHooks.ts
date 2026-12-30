@@ -23,6 +23,8 @@ export interface EngineHooks {
   masterCv?: () => Promise<StoredDoc | undefined>;
   /** Click Submit on Review instead of stopping there. */
   autoSubmit?: () => boolean;
+  /** Resolves once the run may carry on (the user pressed Pause: it waits for Resume). */
+  hold?: () => Promise<void>;
   /** false = fill the page on screen and stop: never press Next, Apply or sign in (you drive). */
   advance?: () => boolean;
   /** true = leave fields that already hold a value (what you typed, or Workday read from the CV). */
@@ -40,6 +42,9 @@ export interface EngineHooks {
   onPage?: (run: RunState) => void;
   /** Awaited before My Experience is filled (e.g. your work history is still being read from your CV). */
   beforeExperience?: () => Promise<void>;
+  /** The application's own pages (CV, My Information… Review) are reached: true = the host's own
+   *  filler takes them from here and this run ends quietly. */
+  handOff?: (run: RunState) => Promise<boolean>;
 }
 
 export const hooks: EngineHooks = {};

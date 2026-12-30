@@ -2,56 +2,56 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Job Queue Manager — OptimHire</title>
+<title>Queue Manager · OptimHire</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="../assets/logo-128.png">
+<link rel="stylesheet" href="autofillZeroCredits.df89bfed.css"><link rel="stylesheet" href="/assets/oh-dark.css">
+<link rel="stylesheet" href="../assets/oh-theme.css">
 <style>
-  /* Same design language as the side panel's Job Queue card: one dark
-     surface, one accent, clear primary actions, quiet secondary text. */
+  /* The side panel's look: assets/oh-theme.css. */
   :root {
-    --bg: #0d0f15;
-    --bg2: #12141c;
-    --bg3: #1a1d27;
-    --raise: #20242f;
-    --border: #262a36;
-    --border2: #333849;
-    --text: #e6e8ef;
-    --muted: #8b91a3;
-    --accent: #6d5efc;
-    --accent2: #5a4bea;
-    --success: #3ecf8e;
-    --warning: #f5b44a;
-    --danger: #f26d6d;
-    --running: #4cb3ff;
-    --radius: 10px;
+    --bg: var(--oh-canvas); --bg2: var(--oh-surface); --bg3: var(--oh-raise); --raise: var(--oh-line);
+    --border: var(--oh-line); --border2: var(--oh-line-strong); --text: var(--oh-text); --muted: var(--oh-muted);
+    --accent: var(--oh-blue); --accent2: var(--oh-blue-dark); --success: var(--oh-ok); --warning: var(--oh-warn);
+    --danger: var(--oh-bad); --running: var(--oh-link); --radius: 12px;
   }
+  html { background: var(--bg); }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    font: 13px/1.45 Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font: 400 13px/1.5 var(--oh-font);
     background: var(--bg); color: var(--text); min-height: 100vh; -webkit-font-smoothing: antialiased;
   }
-  .page { max-width: 1320px; margin: 0 auto; padding: 24px 28px 40px; }
+  .page { max-width: 1200px; margin: 0 auto; padding: 28px 28px 48px; }
   svg.i { width: 15px; height: 15px; flex: none; }
   header { display: flex; flex-direction: column; gap: 16px; margin-bottom: 16px; }
   .app-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-  h1 { font-size: 20px; font-weight: 650; letter-spacing: .1px; display: flex; align-items: center; gap: 10px; }
+  .brand { display: block; height: 22px; width: auto; margin-bottom: 14px; }
+  h1 { font-size: 22px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
   .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
   .head-actions, .group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .options { display: flex; align-items: center; gap: 10px 28px; flex-wrap: wrap; padding: 12px 16px; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); }
+  .options .field-inline { color: var(--text); }
+  .options .field-inline select { height: 30px; }
   .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .field-inline { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
   .switch-inline { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 12.5px; cursor: pointer; user-select: none; }
   .switch-inline input { position: absolute; opacity: 0; pointer-events: none; }
-  .switch-inline .sw { position: relative; width: 32px; height: 18px; border-radius: 999px; background: #353a4a; transition: background .2s; flex: none; }
-  .switch-inline .sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .2s; }
+  .switch-inline .sw { position: relative; width: 36px; height: 20px; border-radius: 999px; background: var(--oh-off); transition: background .2s; flex: none; }
+  .switch-inline .sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.4); transition: transform .2s; }
   .switch-inline input:checked + .sw { background: var(--accent); }
-  .switch-inline input:checked + .sw::after { transform: translateX(14px); }
+  .switch-inline input:checked + .sw::after { transform: translateX(16px); }
   .switch-inline input:focus-visible + .sw { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  .stats { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
-  .stat { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; height: auto;
-          background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px;
-          color: var(--muted); font-size: 11.5px; font-weight: 500; cursor: pointer; transition: border-color .15s, background .15s; text-align: left; }
-  .stat:hover { border-color: var(--border2); background: var(--bg3); }
-  .stat.on { border-color: var(--accent); }
-  .stat b { display: block; color: var(--text); font-size: 20px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  /* One strip: each count is also the filter for it. */
+  .stats { display: flex; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .stat { flex: 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; height: auto;
+          background: transparent; border: 0; border-radius: 0; padding: 12px 16px;
+          color: var(--muted); font-size: 12px; font-weight: 400; cursor: pointer; transition: background .15s; text-align: left; }
+  .stat + .stat { border-left: 1px solid var(--border); }
+  .stat:hover { background: var(--bg3); border-color: var(--border); }
+  .stat.on { background: var(--oh-blue-soft); }
+  .stat:focus-visible { outline-offset: -2px; }
+  .stat b { display: block; color: var(--text); font-size: 20px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
   .stat.s-running b { color: var(--running); }
   .stat.s-applied b { color: var(--success); }
   .stat.s-failed b { color: var(--danger); }
@@ -59,22 +59,22 @@
 
   button, .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-    height: 34px; padding: 0 14px; background: var(--bg3); color: var(--text);
-    border: 1px solid var(--border); border-radius: 9px; font: 550 12.5px/1 inherit; font-family: inherit;
+    height: 36px; padding: 0 14px; background: var(--bg2); color: var(--text);
+    border: 1px solid var(--border2); border-radius: 10px; font: 500 12.5px/1 var(--oh-font);
     cursor: pointer; transition: background .15s, border-color .15s, color .15s; white-space: nowrap;
   }
-  button:hover, .btn:hover { background: var(--raise); border-color: var(--border2); }
+  button:hover, .btn:hover { background: var(--bg3); border-color: var(--oh-line-hover); }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   button svg.i { color: var(--muted); }
   .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .btn-primary:hover { background: var(--accent2); border-color: var(--accent2); }
   .btn-primary svg.i { color: #fff; }
-  .btn-danger { background: transparent; color: var(--danger); border-color: rgba(242, 109, 109, .35); }
-  .btn-danger:hover { background: rgba(242, 109, 109, .1); border-color: rgba(242, 109, 109, .55); }
-  .btn-success { background: rgba(62, 207, 142, .12); color: var(--success); border-color: rgba(62, 207, 142, .3); }
-  .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
-  .btn-ghost:hover { background: var(--bg3); color: var(--text); border-color: var(--border); }
+  .btn-danger { background: transparent; color: var(--danger); border-color: var(--oh-bad-line); }
+  .btn-danger:hover { background: var(--oh-bad-soft); border-color: var(--oh-bad); }
+  .btn-success { background: var(--oh-ok-soft); color: var(--success); border-color: var(--oh-ok-line); }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--text); }
+  .btn-ghost:hover { background: var(--raise); color: var(--text); border-color: transparent; }
   .btn-icon { width: 34px; padding: 0; }
   .btn-small { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
   .count { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px;
@@ -87,21 +87,20 @@
   }
   textarea { height: auto; padding: 9px 11px; }
   select { padding-right: 28px; }
-  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(109, 94, 252, .18); }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 235, .22); }
 
   .table-card { background: var(--bg2); border: 1px solid var(--border); border-radius: 12px; }
   .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px; border-bottom: 1px solid var(--border); }
   .filter-bar input[type="text"] { flex: 1; min-width: 220px; }
   .filter-bar .spacer { flex: 1; }
   table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; padding: 10px 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px;
+  th { text-align: left; padding: 10px 12px; font-size: 12px; font-weight: 500;
        color: var(--muted); border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg2); z-index: 1; }
   td { padding: 11px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; vertical-align: middle; }
   tbody tr:last-child td { border-bottom: 0; }
   tbody tr:hover td { background: var(--bg3); }
-  tr.running-row td { background: rgba(76, 179, 255, .06); }
+  tr.running-row td { background: var(--oh-blue-soft); }
   tr.applied-row td { opacity: .78; }
-  tr.failed-row td:first-child { box-shadow: inset 2px 0 0 var(--danger); }
   td.num { color: var(--muted); font-variant-numeric: tabular-nums; width: 36px; }
   .job { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .job-title { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 520px; }
@@ -111,18 +110,18 @@
   .job-err { color: var(--danger); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 520px; }
   .badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
   .badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-  .badge.b-pending { background: rgba(139, 145, 163, .12); color: #aab0c0; }
-  .badge.b-running { background: rgba(76, 179, 255, .14); color: var(--running); }
-  .badge.b-applied { background: rgba(62, 207, 142, .14); color: var(--success); }
-  .badge.b-unconfirmed { background: rgba(245, 180, 74, .14); color: var(--warning); }
-  .badge.b-failed { background: rgba(242, 109, 109, .14); color: var(--danger); }
-  .badge.b-skipped { background: rgba(245, 180, 74, .14); color: var(--warning); }
+  .badge.b-pending { background: var(--oh-line); color: var(--oh-muted); }
+  .badge.b-running { background: var(--oh-blue-soft); color: var(--running); }
+  .badge.b-applied { background: var(--oh-ok-soft); color: var(--success); }
+  .badge.b-unconfirmed { background: var(--oh-warn-soft); color: var(--warning); }
+  .badge.b-failed { background: var(--oh-bad-soft); color: var(--danger); }
+  .badge.b-skipped { background: var(--oh-warn-soft); color: var(--warning); }
   .ats-tag { display: inline-block; background: var(--bg3); border: 1px solid var(--border); color: var(--muted); padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 500; }
   td.row-actions { width: 112px; }
   .row-actions > div { display: flex; gap: 2px; justify-content: flex-end; }
   .row-actions button { width: 30px; height: 30px; padding: 0; background: transparent; border-color: transparent; }
   .row-actions button:hover { background: var(--raise); border-color: var(--border); }
-  .row-actions button.btn-danger:hover { background: rgba(242, 109, 109, .1); }
+  .row-actions button.btn-danger:hover { background: var(--oh-bad-soft); }
   .row-actions button.btn-danger svg.i { color: var(--danger); }
   td.when { color: var(--muted); white-space: nowrap; }
   .empty { text-align: center; padding: 64px 20px; color: var(--muted); font-size: 13px; }
@@ -130,14 +129,14 @@
   .empty h2 { color: var(--text); margin-bottom: 8px; font-size: 17px; font-weight: 600; }
   .empty p { line-height: 1.6; margin-bottom: 18px; }
   .empty button { margin: 0 4px; }
-  .modal-bg { position: fixed; inset: 0; background: rgba(5, 6, 10, .7); backdrop-filter: blur(2px); z-index: 100;
+  .modal-bg { position: fixed; inset: 0; background: rgba(27, 36, 51, .45); z-index: 100;
               display: flex; align-items: center; justify-content: center; padding: 20px; }
   .modal-bg.hidden { display: none; }
   .modal { background: var(--bg2); border: 1px solid var(--border); border-radius: 14px; padding: 24px;
-           max-width: 540px; width: 100%; max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
-  .modal h2 { font-size: 16px; font-weight: 650; margin-bottom: 12px; color: var(--text); }
+           max-width: 540px; width: 100%; max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(27, 36, 51, .25); }
+  .modal h2 { font-size: 16px; font-weight: 600; margin-bottom: 12px; color: var(--text); }
   .modal h2 + .help-text { margin-top: -4px; }
-  .modal label { display: block; margin: 12px 0 6px; font-size: 12px; color: var(--muted); font-weight: 550; }
+  .modal label { display: block; margin: 12px 0 6px; font-size: 12px; color: var(--muted); font-weight: 500; }
   .modal input, .modal textarea, .modal select { width: 100%; }
   .modal textarea { resize: vertical; min-height: 70px; }
   .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 22px; }
@@ -147,23 +146,23 @@
   .switch-row b, .profile-row b { font-size: 13px; font-weight: 600; color: var(--text); }
   .switch-row small { font-size: 12px; color: var(--muted); line-height: 1.5; font-weight: 400; }
   .switch-row input { position: absolute; opacity: 0; pointer-events: none; width: auto !important; }
-  .switch-row .sw { position: relative; width: 32px; height: 18px; margin-top: 2px; border-radius: 999px; background: #353a4a; transition: background .2s; flex: none; }
-  .switch-row .sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .2s; }
+  .switch-row .sw { position: relative; width: 36px; height: 20px; margin-top: 2px; border-radius: 999px; background: var(--oh-off); transition: background .2s; flex: none; }
+  .switch-row .sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.4); transition: transform .2s; }
   .switch-row input:checked + .sw { background: var(--accent); }
-  .switch-row input:checked + .sw::after { transform: translateX(14px); }
+  .switch-row input:checked + .sw::after { transform: translateX(16px); }
   .switch-row input:focus-visible + .sw { outline: 2px solid var(--accent); outline-offset: 2px; }
   .profile-row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
   .profile-row > span { flex: 1; } .profile-row small { color: var(--muted); font-size: 12px; margin-left: 6px; }
   #wdModal .qa-tools { margin-top: 0; }
   .qa-tools input#wdPassword { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .toast { position: fixed; bottom: 22px; right: 22px; background: var(--bg3); color: var(--text); padding: 12px 16px; border-radius: 10px;
-           border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0, 0, 0, .4); font-size: 12.5px; max-width: 380px; z-index: 200; animation: slideIn .2s ease; }
-  .toast.t-success { border-left: 3px solid var(--success); }
-  .toast.t-error { border-left: 3px solid var(--danger); }
-  .toast.t-info { border-left: 3px solid var(--accent); }
+           border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(27, 36, 51, .18); font-size: 12.5px; max-width: 380px; z-index: 200; animation: slideIn .2s ease; }
+  .toast.t-success { border: 1px solid var(--success); }
+  .toast.t-error { border: 1px solid var(--danger); }
+  .toast.t-info { border: 1px solid var(--accent); }
   @keyframes slideIn { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
   .help-text { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.55; }
-  .runner-indicator { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; background: rgba(62, 207, 142, .12);
+  .runner-indicator { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; background: var(--oh-ok-soft);
                       color: var(--success); border-radius: 999px; font-size: 11.5px; font-weight: 600; }
   .runner-indicator::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
@@ -187,17 +186,17 @@
   .ko-q small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 1px; }
   .seg { justify-self: end; display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg3); }
   .seg input { position: absolute; opacity: 0; pointer-events: none; width: auto !important; }
-  .modal .seg label { margin: 0; padding: 5px 13px; font-size: 12px; font-weight: 550; color: var(--muted); cursor: pointer; user-select: none; }
+  .modal .seg label { margin: 0; padding: 5px 13px; font-size: 12px; font-weight: 500; color: var(--muted); cursor: pointer; user-select: none; }
   .modal .seg label + input + label { border-left: 1px solid var(--border); }
   .modal .seg input:checked + label { background: var(--accent); color: #fff; }
   .modal .seg input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
   .ko-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .ko-3 label { margin-top: 0 !important; }
-  .count.warn { background: rgba(245, 180, 74, .16); color: var(--warning); }
+  .count.warn { background: var(--oh-warn-soft); color: var(--warning); }
   @media (max-width: 640px) { .ko-3 { grid-template-columns: 1fr; } }
   .qa-empty { padding: 28px 10px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.6; }
-  @media (max-width: 1000px) { .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  @media (max-width: 640px) { .page { padding: 16px; } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 1000px) { .stats { flex-wrap: wrap; } .stat { flex: 1 0 25%; } }
+  @media (max-width: 640px) { .page { padding: 16px; } .stat { flex: 1 0 50%; } }
 </style>
 </head>
 <body>
@@ -205,26 +204,11 @@
   <header>
     <div class="app-head">
       <div>
-        <h1>Job Queue <span id="runnerIndicator" class="runner-indicator hidden">Running</span></h1>
-        <p class="sub">Apply to jobs from any ATS using your CSV queue.</p>
+        <img class="brand" src="../assets/logo-wide.svg" alt="OptimHire">
+        <h1>Queue Manager <span id="runnerIndicator" class="runner-indicator hidden">Running</span></h1>
+        <p class="sub">Your own list of jobs, applied to one after another.</p>
       </div>
       <div class="head-actions">
-        <label class="field-inline" title="How many jobs to apply to at once, each in its own tab">
-          Parallel tabs
-          <select id="concurrencySelect">
-            <option value="1">1</option>
-            <option value="2">2</option>
-            <option value="3">3</option>
-            <option value="4">4</option>
-            <option value="5">5</option>
-          </select>
-        </label>
-        <label class="switch-inline" title="Order that saves the most time and reaches employers directly: 1) one-page company ATS — Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Teamtailor, BambooHR, Breezy, JazzHR…; 2) ATS that need an account — Workday, iCIMS, SuccessFactors, Oracle, Taleo; 3) company career sites; 4) job boards — LinkedIn, Indeed, Dice, ZipRecruiter…; 5) Reed last. For this queue and OptimHire's own.">
-          <input type="checkbox" id="preferAts" checked><span class="sw"></span>ATS first, Reed last
-        </label>
-        <label class="switch-inline" title="Off: your own CV, unchanged, on every job (OptimHire's &quot;Optimize My Resume&quot; step is skipped). On: OptimHire's runs use its &quot;Optimize My Resume&quot;; CSV jobs get a copy of your CV with your skills and each role's bullets ordered by how well they match the job description — nothing reworded or added — as a plain, ATS-friendly PDF (your own CV when a job has no description). Workday jobs always keep your own CV.">
-          <input type="checkbox" id="tailorCv"><span class="sw"></span>Tailor CV to each job
-        </label>
         <button id="btnStop" class="btn-danger" disabled><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/></svg>Stop</button>
         <button id="btnStart" class="btn-primary"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg>Start queue</button>
       </div>
@@ -238,9 +222,27 @@
       <div class="group">
         <button id="btnQaMemory" class="btn-ghost" title="Answers learned from applications that were confirmed as submitted — review or forget them"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>Remembered answers <span id="qaMemCount" class="count"></span></button>
         <button id="btnKnockout" class="btn-ghost" title="Your true answers to screening questions — work rights per country, sponsorship, relocation, years, degree"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l5 2v4c0 3.1-2.1 5.4-5 6.4-2.9-1-5-3.3-5-6.4v-4z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none"/><path d="M5.8 8.2l1.6 1.6 2.9-3.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>Knockout answers <span id="koBadge" class="count warn"></span></button>
-        <button id="btnWdLogin" class="btn-ghost" title="Workday sign-in, the Workday engine, your imported profile and emailed verification codes"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="8" r="2.75" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M8.2 8H14M12 8v2.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>Workday &amp; sign-in</button>
+        <button id="btnWdLogin" class="btn-ghost" title="Workday sign-in, the Workday engine, your imported profile and emailed verification codes"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="8" r="2.75" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M8.2 8H14M12 8v2.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>Sign-in for job sites</button>
         <button id="btnDebug" class="btn-ghost btn-icon" title="Debug log" aria-label="Debug log"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4h8M5 8h8M5 12h5M2.5 4h.01M2.5 8h.01M2.5 12h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg></button>
       </div>
+    </div>
+    <div class="options">
+        <label class="field-inline" title="How many jobs to apply to at once, each in its own tab">
+          Jobs at once
+          <select id="concurrencySelect">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+          </select>
+        </label>
+        <label class="switch-inline" title="Order that saves the most time and reaches employers directly: 1) one-page company ATS — Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Teamtailor, BambooHR, Breezy, JazzHR…; 2) ATS that need an account — Workday, iCIMS, SuccessFactors, Oracle, Taleo; 3) company career sites; 4) job boards — LinkedIn, Indeed, Dice, ZipRecruiter…; 5) Reed last. For this queue and OptimHire's own.">
+          <input type="checkbox" id="preferAts" checked><span class="sw"></span>Quickest sites first
+        </label>
+        <label class="switch-inline" title="Off: your own CV, unchanged, on every job (OptimHire's &quot;Optimize My Resume&quot; step is skipped). On: OptimHire's runs use its &quot;Optimize My Resume&quot;; CSV jobs get a copy of your CV with your skills and each role's bullets ordered by how well they match the job description — nothing reworded or added — as a plain, ATS-friendly PDF (your own CV when a job has no description). Workday jobs always keep your own CV.">
+          <input type="checkbox" id="tailorCv"><span class="sw"></span>Tailor my CV to each job
+        </label>
     </div>
     <div class="stats" id="stats"></div>
   </header>
@@ -256,7 +258,7 @@
         <option value="skipped">Skipped</option>
       </select>
       <select id="atsFilter">
-        <option value="all">All ATS</option>
+        <option value="all">All site types</option>
       </select>
       <span class="spacer"></span>
       <button id="btnRetryFailed" class="btn-small">Re-queue failed</button>
@@ -277,7 +279,7 @@
           <th>#</th>
           <th>Job</th>
           <th>Status</th>
-          <th>ATS</th>
+          <th>Site type</th>
           <th>Attempts</th>
           <th>Last action</th>
           <th></th>

@@ -72,6 +72,9 @@ function countryInText(text: string, p: Profile): string | null {
 
 function authorizedFor(label: string, ctx: AnswerCtx): boolean {
   const p = ctx.profile;
+  // [oh] Never needing sponsorship means authorised in any country: "authorised to work in
+  // Australia?" was No for a job outside your listed countries while sponsorship was No.
+  if (!p.answers.needsSponsorship) return true;
   const c = countryInText(label, p) ?? countryInText(ctx.job?.location ?? "", p) ?? p.personal.address.country;
   return p.answers.authorizedCountries.some((a) => similarity(a, c) >= 0.85);
 }
@@ -81,8 +84,15 @@ type Rule = [RegExp, (label: string, ctx: AnswerCtx, options: string[], kind: Co
 const EEO_RX = new RegExp([Q.gender, Q.hispanic, Q.ethnicity, Q.veteran, Q.disability].map((r) => r.source).join("|"), "iu");
 
 /** [oh] Contact details: the profile knows these best, so the host isn't asked. */
+const CONTACT_RULES = [Q.firstName, Q.lastName, Q.fullName, Q.email, Q.phone, Q.address1, Q.city, Q.postal, Q.country, Q.region, Q.linkedin, Q.github, Q.website];
+/** [oh] "Do you have experience with GitHub Actions?" is not a box for your GitHub link. */
+const YES_NO_RX = /^\W*(do|does|did|are|is|was|were|will|would|have|has|had|can|could|should)\b(?!.*\b(provide|share|enter|url|link|what|which|profile)\b)/iu;
+/** [oh] Someone else's details (referee, emergency contact, manager): never yours. */
+const OTHER_PERSON_RX = /(?=.*\b(emergency|next of kin|referees?|references?|referrer|referred|supervisors?|managers?|spouse|guardian)\b)(?=.*\b(name|e-?mail|phone|telephone|mobile|number|contact|address|relationship)\b)(?!.*\bhear\b)/iu;
+/** [oh] "What was your work email?" (a past job there): not your own address or phone. */
+const WORK_CONTACT_RX = /\b(was|were) your (work|office|employee|staff|corporate|company|business)\b|\b(work|corporate|company|business|office) (e-?mail|telephone|phone)\b|\b(employee|staff) (id|number)\b/iu;
 const CONTACT_RX = new RegExp(
-  [Q.firstName, Q.lastName, Q.fullName, Q.email, Q.phone, Q.address1, Q.city, Q.postal, Q.country, Q.region, Q.linkedin, Q.github, Q.website]
+  CONTACT_RULES
     .map((r) => r.source)
     .join("|"),
   "iu"
@@ -106,7 +116,23 @@ function optionFor(answer: string, options: string[]): string | null {
   return score >= 0.6 ? best : null;
 }
 
+/** [oh] An ADDITIONAL / second / dual citizenship, nationality or residency, or one of a
+ *  sanctioned country: No (these were left to guesswork, and "Yes" opens follow-ups). */
+const EXTRA_CITIZEN_RX = /\b(additional|second|dual|another|other|multiple|more than one|any other)\b.{0,40}\b(citizenships?|nationalit(y|ies)|permanent residen(cy|ce|t)|residenc(y|ies))\b|\b(citizenships?|nationalit(y|ies)|permanent residen(cy|ce))\b.{0,40}\b(of )?(any|an|another) other countr|\b(citizen|national|resident|citizenship|nationality|residency)\w*\b.{0,80}\b(iran|cuba|syria|north korea|crimea|sanctioned countr)/iu;
+
+/** [oh] Name prefix (Mr / Ms / Mx): from the gender in your profile; Mx when it isn't male or
+ *  female; nothing when the form has no fitting option. A required Prefix left empty held the page. */
+const PREFIX_RX = /^\s*(name )?(prefix|salutation|honorific|title prefix)\b/iu;
+function prefixFor(gender: string): string | null {
+  const g = String(gender || "").toLowerCase();
+  if (/^(male|man|m)$/.test(g)) return "Mr";
+  if (/^(female|woman|f)$/.test(g)) return "Ms";
+  return "Mx";
+}
+
 const RULES: Rule[] = [
+  [EXTRA_CITIZEN_RX, () => "No"],
+  [PREFIX_RX, (_l, c) => prefixFor(c.profile.eeo.gender)],
   [Q.sponsorship, (_l, c) => yesNo(c.profile.answers.needsSponsorship)],
   [Q.authorized, (l, c) => yesNo(authorizedFor(l, c))],
   [Q.adult, () => "Yes"],
@@ -167,8 +193,17 @@ export async function resolveAnswer(
     return { answer: saved.answer, source: "bank" };
   }
 
+  const asks = YES_NO_RX.test(label);
+  if (!asks && (OTHER_PERSON_RX.test(label) || WORK_CONTACT_RX.test(label))) return null;
+  const contact = !asks && CONTACT_RX.test(label);
+  // [oh] "Today's date" in a date box.
+  if (kind === "date" && /\b(today'?s|current) date\b|^date (signed|of signature)|^signature date/i.test(label)) {
+    const d = new Date();
+    return { answer: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`, source: "rule" };
+  }
+
   // [oh] Knockout questions: the user's true answer, before anything that could guess.
-  if (hooks.knockout && !CONTACT_RX.test(label)) {
+  if (hooks.knockout && !contact) {
     let k: string | null = null;
     try { k = hooks.knockout(label, options); } catch { k = null; }
     const pick = k ? (options.length ? (options.includes(k) ? k : optionFor(k, options)) : k) : null;
@@ -177,7 +212,7 @@ export async function resolveAnswer(
 
   // [oh] Unattended runs: the host's answer (the user's own saved answers / answer service) comes
   // before the profile's defaults, which only know what the profile was told.
-  if (hooks.answer && !CONTACT_RX.test(label)) {
+  if (hooks.answer && !contact) {
     const a = await hooks.answer(label, kind, options).catch(() => null);
     const pick = a ? optionFor(a, options) : null;
     if (pick) return { answer: pick, source: "host" };
@@ -186,7 +221,7 @@ export async function resolveAnswer(
   if (SENSITIVE_RX.test(label)) return null;
 
   for (const [rx, fn] of RULES) {
-    if (!rx.test(label)) continue;
+    if (!rx.test(label) || (asks && CONTACT_RULES.includes(rx))) continue;
     const a = fn(label, ctx, options, kind);
     if (a == null || a === "") break;
     const wanted = EEO_RX.test(label) ? eeoWanted(a) : a;

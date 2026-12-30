@@ -40,8 +40,8 @@ export const AID = {
   pageHeader: ["pageHeader"],
   next: ["pageFooterNextButton", "bottom-navigation-next-button", "btnNext", "btnSubmit"],
   back: ["pageFooterBackButton", "bottom-navigation-back-button"],
-  errorBanner: ["errorBanner", "errorSection"],
-  errorMessage: ["errorMessage", "inputAlert"],
+  errorBanner: ["errorBanner", "errorSection", "errorHeading"],
+  errorMessage: ["errorMessage", "inputAlert", "inputError"],
   spinner: ["loadingSpinner", "wd-LoadingPanel"],
 
   // Generic controls
@@ -56,15 +56,15 @@ export const AID = {
   deleteBlock: ["panel-set-delete-button"],
 
   // My Information
-  source: ["sourceDropdown", "formField-sourceDropdown", "formField-source--source"],
+  source: ["sourceDropdown", "formField-sourceDropdown", "formField-source--source", "formField-source", "formField-sourcePrompt"],
   previousWorker: ["previousWorker", "formField-candidateIsPreviousWorker"],
   country: ["countryDropdown", "formField-countryDropdown", "formField-country", "public-site-address-country-input-base"],
   firstName: ["legalNameSection_firstName", "formField-legalName--firstName", "infoFirstName"],
   lastName: ["legalNameSection_lastName", "formField-legalName--lastName", "infoLastName"],
   preferredCheck: ["preferredNameCheckbox", "formField-preferredCheck"],
   preferredFirst: ["preferredNameSection_firstName", "formField-preferredName--firstName", "infoPreferredName"],
-  address1: ["addressSection_addressLine1", "formField-address--addressLine1", "public-site-address-address-1"],
-  address2: ["addressSection_addressLine2", "formField-address--addressLine2", "public-site-address-address-2"],
+  address1: ["addressSection_addressLine1", "formField-address--addressLine1", "public-site-address-address-1", "addressSection_addressLine1Local", "formField-addressLine1Local"],
+  address2: ["addressSection_addressLine2", "formField-address--addressLine2", "public-site-address-address-2", "addressSection_addressLine2Local", "formField-addressLine2Local"],
   city: ["addressSection_city", "formField-address--city", "public-site-address-city", "public-site-address-locality"],
   region: ["addressSection_countryRegion", "formField-address--countryRegion", "public-site-address-us-state-input-base"],
   postal: ["addressSection_postalCode", "formField-address--postalCode", "public-site-address-postal-code", "public-site-address-zip"],
@@ -94,7 +94,7 @@ export const AID = {
   gpaF: ["gradeAverage", "formField-gradeAverage", "educationHistoryGpa"],
   certNameF: ["certification", "formField-certification"],
   langF: ["language", "formField-language"],
-  nativeF: ["nativeLanguage", "formField-nativeLanguage"],
+  nativeF: ["nativeLanguage", "formField-nativeLanguage", "formField-native"],
   urlF: ["url", "formField-url"],
   dateMonth: ["dateSectionMonth-input"],
   dateDay: ["dateSectionDay-input"],
@@ -150,7 +150,8 @@ export const LABELS: Partial<Record<AidKey, RegExp>> = {
   country: Q.country,
   source: Q.source,
   previousWorker: Q.previouslyWorked,
-  email: Q.email,
+  // Your own address only: "What was your work email?" (a past job) is not it.
+  email: new RegExp(`^(?!.*\\b(?:was your|work|business|corporate|company|office|previous|former|past|referr\\w*|managers?|supervisors?|references?|referees?|emergency|recruiter)\\b).*(?:${Q.email.source})`, "iu"),
   linkedin: Q.linkedin,
   jobTitleF: /job title|position title|berufsbezeichnung|stellenbezeichnung|intitulé du poste|titre du poste|(puesto|cargo)|título del puesto|título do cargo|qualifica|titolo|functietitel|stanowisko|職種|职位/iu,
   companyF: /company|employer|unternehmen|arbeitgeber|firma|entreprise|employeur|empresa|empleador|empregador|azienda|datore|bedrijf|werkgever|pracodawca|会社|公司/iu,
@@ -167,4 +168,25 @@ export const LABELS: Partial<Record<AidKey, RegExp>> = {
   veteran: Q.veteran,
   selfIdName: /^(name|nom|nombre|nome|naam|imię|氏名|姓名)/iu,
   selfIdDate: /date|datum|fecha|data|日付|日期/iu,
+};
+
+/** Workday's newer design (2024 on) names many fields by id / name instead of an automation id. */
+export const IDS: Partial<Record<AidKey, string>> = {
+  source: "#source--source",
+  country: "#country--country",
+  firstName: "#name--legalName--firstName",
+  lastName: "#name--legalName--lastName",
+  address1: "#address--addressLine1",
+  address2: "#address--addressLine2",
+  city: "#address--city",
+  region: "#address--countryRegion",
+  postal: "#address--postalCode",
+  phoneType: "#phoneNumber--phoneType",
+  phoneCode: "#phoneNumber--countryPhoneCode",
+  phoneNumber: "#phoneNumber--phoneNumber",
+  phoneExt: "#phoneNumber--extension",
+  email: 'input[name="emailAddress"]',
+  jobTitleF: 'input[name="jobTitle"]',
+  companyF: 'input[name="companyName"]',
+  locationF: 'input[name="location"]',
 };

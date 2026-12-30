@@ -108,16 +108,16 @@ function ensure(doc: PdfDoc, h: number) {
   }
 }
 
-export function drawText(doc: PdfDoc, s: string, x: number, size: number, bold = false) {
+export function drawText(doc: PdfDoc, s: string, x: number, size: number, bold = false, grey = 0) {
   doc.pages[doc.pages.length - 1].push(
-    `BT /${bold ? "F2" : "F1"} ${size} Tf ${x.toFixed(2)} ${doc.y.toFixed(2)} Td ${pdfString(s)} Tj ET`
+    `${grey ? grey + " g " : ""}BT /${bold ? "F2" : "F1"} ${size} Tf ${x.toFixed(2)} ${doc.y.toFixed(2)} Td ${pdfString(s)} Tj ET${grey ? " 0 g" : ""}`
   );
 }
 
-export function rule(doc: PdfDoc) {
+export function rule(doc: PdfDoc, grey = 0) {
   const y = doc.y.toFixed(2);
   doc.pages[doc.pages.length - 1].push(
-    `0.6 w 0.3 g ${doc.margin} ${y} m ${(doc.pageWidth - doc.margin).toFixed(2)} ${y} l S 0 g`
+    `0.6 w ${grey ? grey + " G" : "0.3 g"} ${doc.margin} ${y} m ${(doc.pageWidth - doc.margin).toFixed(2)} ${y} l S 0 g${grey ? " 0 G" : ""}`
   );
 }
 
