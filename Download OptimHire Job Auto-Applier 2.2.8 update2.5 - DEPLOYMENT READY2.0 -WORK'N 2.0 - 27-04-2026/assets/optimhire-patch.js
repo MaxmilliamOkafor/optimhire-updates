@@ -863,6 +863,9 @@
         else if (/^(discipline|major|field of study|area of study|subject)\b/.test(l)) {
           if (top.field) { out.push(top.field); const w = top.field.split(/\s+(and|&)\s+/i)[0]; if (w && w !== top.field) out.push(w); }
           for (const e of edu) if (e.field && !out.includes(e.field)) out.push(e.field);
+          /* No list has "Artificial Intelligence and Machine Learning": its parent subject does. */
+          if (out.some(f => /comput|software|artificial intelligence|machine learning|data science|informatic|information technology/i.test(f)))
+            for (const f of ['Computer Science', 'Computer and Information Science', 'Information Technology']) if (!out.includes(f)) out.push(f);
         }
       }
       if (!out.length && p && p.country && /country/.test(l) &&
@@ -986,7 +989,7 @@
   }
   /* Answer every dropdown in `scope` that is required-but-empty, or has
      junk typed into its search box with nothing chosen. */
-  const _comboNoAnswerLogged = new Set();
+  const _comboNoAnswerLogged = new Set(), _subjectTried = new WeakSet();
   let _comboPassRunning = false;
   async function answerComboDropdowns(scope, p) {
     if (_comboPassRunning) return 0;            // one pass at a time: two at once pick from each other's menus
@@ -1005,7 +1008,11 @@
       const required = /\*\s*$/.test(lbl) || input.required || input.getAttribute('aria-required') === 'true' ||
                        !!(ctl && ctl.closest('[class*="required" i]'));
       const junk = !!(input.value && input.value.trim());
-      if (!required && !junk) continue;
+      /* The subject of your degree stands beside School and Degree and was left empty
+         when the form did not insist on it (Greenhouse, 29 Dec 2026). */
+      const subject = !required && /^(discipline|major|field of study|area of study)\b/i.test(lbl) && factualComboAnswers(lbl, p || {}).length && !_subjectTried.has(input);
+      if (!required && !junk && !subject) continue;
+      if (subject) _subjectTried.add(input);
       let ans = String(guessValue(lbl, p || {}) || '');
       if (/^(n\/?a|none)$/i.test(ans)) ans = '';
       let picked = '';
@@ -1013,7 +1020,7 @@
         picked = await chooseComboOption(input, fact, false);
         if (picked) break;
       }
-      if (!picked) picked = await chooseComboOption(input, ans, required);
+      if (!picked && !subject) picked = await chooseComboOption(input, ans, required);
       if (picked) { n++; LOG(`Dropdown: "${lbl.slice(0, 60)}" → "${picked.slice(0, 40)}"`); }
       else if (required && !_comboNoAnswerLogged.has(lbl)) { _comboNoAnswerLogged.add(lbl); LOG(`Dropdown: "${lbl.slice(0, 60)}" — no known answer, left unanswered (not guessed)`); }
       else if (junk) nativeSet(input, '');                        // at least clear the junk text
