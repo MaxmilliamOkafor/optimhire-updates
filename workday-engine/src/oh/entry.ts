@@ -1013,6 +1013,19 @@ async function startFromOptimHire(msg: Any): Promise<void> {
 /** Another job-autofill extension applying on this page (its "Automation In Progress"-style panel
  *  on screen): assist keeps out of it — two fillers on one form undo each other. */
 const FOREIGN_RUN_RE = /automation in progress|auto-?applying|auto-?filling|autofilling|applying to (this )?job|filling (the |your )?(application|form)/i;
+// LAZYAPPLY'S TAB IS LAZYAPPLY'S (30 Dec 2026, Julius Baer). It was looked for only when a fill
+// began, so a fill begun a moment before LazyApply marked the tab went on through every step,
+// and a step with an empty required field was filled over LazyApply without looking at all.
+function lazyApplyHere(): boolean {
+  try {
+    const t = Number(document.documentElement.getAttribute("data-lazyapply-run")) || 0;
+    if (t > 0 && Date.now() - t < 120_000) return true;
+    const p = document.getElementById("autoFillTemplate");
+    return !!(p && p.getClientRects().length);
+  } catch {
+    return false;
+  }
+}
 function otherAutomationOnPage(): boolean {
   try {
     if (document.getElementById("ua-ctrl")) return true;
@@ -1122,13 +1135,13 @@ if (TOP && isWorkdayHost()) {
     skillsState = "done";
   };
   setInterval(() => {
-    if (engineDrives() || isActive() || !hasWorkdayApp() || detectPage() !== "myExperience" || !field("skills")) { expSince = 0; return; }
+    if (engineDrives() || isActive() || lazyApplyHere() || !hasWorkdayApp() || detectPage() !== "myExperience" || !field("skills")) { expSince = 0; return; }
     const key = `${location.pathname}|${activeStepName()}`;
     if (key !== skillsKey) { skillsKey = key; skillsState = ""; expSince = Date.now(); }
     if (!skillsState && Date.now() - expSince > 8000) void runSkills();
   }, 1000);
   document.addEventListener("click", (ev) => {
-    if (engineDrives() || skillsState === "done" || !(ev.target instanceof Element)) return;
+    if (engineDrives() || lazyApplyHere() || skillsState === "done" || !(ev.target instanceof Element)) return;
     const btn = nextButton();
     if (!btn || !btn.contains(ev.target) || detectPage() !== "myExperience" || !field("skills")) return;
     ev.preventDefault();
@@ -1188,7 +1201,7 @@ if (TOP && isWorkdayHost()) {
   let flagSig = "";
   const flagDone = new Set<string>();
   setInterval(async () => {
-    if (isActive()) { errSince = 0; flagSince = 0; return; }
+    if (isActive() || lazyApplyHere()) { errSince = 0; flagSince = 0; return; }
     const d = (await ST.get(RUN_KEYS).catch(() => ({}))) as Any;
     if (!RUN_KEYS.some((k) => d[k])) { errSince = 0; flagSince = 0; return; }
 
@@ -1214,7 +1227,7 @@ if (TOP && isWorkdayHost()) {
     }
     errSince = 0;
 
-    if (engineDrives() || selfFill() || !hasWorkdayApp()) { flagSince = 0; return; }
+    if (engineDrives() || selfFill() || lazyApplyHere() || !hasWorkdayApp()) { flagSince = 0; return; }
     const page = detectPage();
     if (page === "review" || !HANDOFF_PAGES.includes(page)) { flagSince = 0; return; }
     const key = `${location.pathname}|${activeStepName()}`;
@@ -1311,9 +1324,20 @@ if (TOP && isWorkdayHost()) {
   setTimeout(() => warmCv(), 1500);
 
   // A run interrupted by a reload (sign-in, session refresh) carries on; nothing else starts by itself.
+  // Every half second: LazyApply is applying here, so whatever this engine was doing stops.
+  setInterval(() => {
+    if (!lazyApplyHere()) return;
+    const m = readMode();
+    if (m && m.auto) return;
+    if (m) clearMode();
+    if (!isActive()) return;
+    say("LazyApply is applying in this tab: standing aside");
+    void stopRun();
+  }, 500);
   const boot = (tries = 0) => {
     const mode = readMode();
     if (!mode) return;
+    if (!mode.auto && lazyApplyHere()) { clearMode(); return; }
     if (!hasWorkdayApp()) {
       if (tries < 60) setTimeout(() => boot(tries + 1), 500);
       return;

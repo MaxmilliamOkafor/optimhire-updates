@@ -4674,6 +4674,19 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     await startRun(null);
   }
   var FOREIGN_RUN_RE = /automation in progress|auto-?applying|auto-?filling|autofilling|applying to (this )?job|filling (the |your )?(application|form)/i;
+  // LAZYAPPLY'S TAB IS LAZYAPPLY'S (30 Dec 2026, Julius Baer). It was looked for only when a fill
+  // began, so a fill begun a moment before LazyApply marked the tab went on through every step,
+  // and a step with an empty required field was filled over LazyApply without looking at all.
+  function lazyApplyHere() {
+    try {
+      const t = Number(document.documentElement.getAttribute("data-lazyapply-run")) || 0;
+      if (t > 0 && Date.now() - t < 12e4) return true;
+      const p = document.getElementById("autoFillTemplate");
+      return !!(p && p.getClientRects().length);
+    } catch {
+      return false;
+    }
+  }
   function otherAutomationOnPage() {
     try {
       if (document.getElementById("ua-ctrl")) return true;
@@ -4780,7 +4793,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       skillsState = "done";
     };
     setInterval(() => {
-      if (engineDrives() || isActive() || !hasWorkdayApp() || detectPage() !== "myExperience" || !field("skills")) {
+      if (engineDrives() || isActive() || lazyApplyHere() || !hasWorkdayApp() || detectPage() !== "myExperience" || !field("skills")) {
         expSince = 0;
         return;
       }
@@ -4793,7 +4806,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       if (!skillsState && Date.now() - expSince > 8e3) void runSkills();
     }, 1e3);
     document.addEventListener("click", (ev) => {
-      if (engineDrives() || skillsState === "done" || !(ev.target instanceof Element)) return;
+      if (engineDrives() || lazyApplyHere() || skillsState === "done" || !(ev.target instanceof Element)) return;
       const btn = nextButton();
       if (!btn || !btn.contains(ev.target) || detectPage() !== "myExperience" || !field("skills")) return;
       ev.preventDefault();
@@ -4849,7 +4862,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     let flagSig = "";
     const flagDone = /* @__PURE__ */ new Set();
     setInterval(async () => {
-      if (isActive()) {
+      if (isActive() || lazyApplyHere()) {
         errSince = 0;
         flagSince = 0;
         return;
@@ -4890,7 +4903,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         return;
       }
       errSince = 0;
-      if (engineDrives() || selfFill() || !hasWorkdayApp()) {
+      if (engineDrives() || selfFill() || lazyApplyHere() || !hasWorkdayApp()) {
         flagSince = 0;
         return;
       }
@@ -4998,9 +5011,23 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       })().catch(() => void 0);
     };
     setTimeout(() => warmCv(), 1500);
+    // Every half second: LazyApply is applying here, so whatever this engine was doing stops.
+    setInterval(() => {
+      if (!lazyApplyHere()) return;
+      const m = readMode();
+      if (m && m.auto) return;
+      if (m) clearMode();
+      if (!isActive()) return;
+      say("LazyApply is applying in this tab: standing aside");
+      void stopRun();
+    }, 500);
     const boot = (tries = 0) => {
       const mode = readMode();
       if (!mode) return;
+      if (!mode.auto && lazyApplyHere()) {
+        clearMode();
+        return;
+      }
       if (!hasWorkdayApp()) {
         if (tries < 60) setTimeout(() => boot(tries + 1), 500);
         return;
