@@ -17,7 +17,7 @@
             "128": "icon128.plasmo.3c1ed2d2.png"
         }
     },
-    "version": "2.12.13",
+    "version": "2.13.0",
     "name": "OptimHire: FREE Job Autofill & Auto-Apply",
     "description": "FREE job autofill on 50+ boards. Auto-apply to matching jobs with tailored resumes and cover letters.Free to start,no card required.",
     "background": {
@@ -47,6 +47,7 @@
                 "<all_urls>"
             ],
             "js": [
+                "assets/lane-storage.js",
                 "assets/autofill-coordinator.js"
             ],
             "all_frames": true,

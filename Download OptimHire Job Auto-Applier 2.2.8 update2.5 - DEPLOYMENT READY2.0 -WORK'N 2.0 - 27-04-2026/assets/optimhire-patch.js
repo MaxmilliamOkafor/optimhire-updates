@@ -9205,6 +9205,20 @@
   }
   handleLinkedIn();
 
+  /* LinkedIn's daily Easy Apply limit: every further job would fail, so the run is told (two-tabs.js). */
+  if (/(^|\.)linkedin\.com$/i.test(HOST) && window.top === window.self) {
+    const LIMIT_RE = /(reached|hit|exceeded)\s+(today['’]s|the|your)(\s+daily)?\s+easy apply\s+(application\s+)?limit|easy apply limit (reached|for today)/i;
+    let told = false;
+    const look = async () => {
+      if (told) return;
+      const box = [...document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[role="alert"],.artdeco-inline-feedback')].map(e => e.innerText || '').join(' ');
+      if (!LIMIT_RE.test(box) || !(await isActiveJobTab())) return;
+      told = true; LOG('LinkedIn: daily Easy Apply limit reached');
+      chrome.runtime.sendMessage({ type: 'OH_LINKEDIN_LIMIT' }).catch(() => {});
+    };
+    setInterval(look, 3000);
+  }
+
   /* ── T10: HiringCafe navigation ──────────────────────────── */
   const GOOD_SIZES = [
     '51-200','201-500','501-1000','501-1,000','1001-2000','1,001-2,000',

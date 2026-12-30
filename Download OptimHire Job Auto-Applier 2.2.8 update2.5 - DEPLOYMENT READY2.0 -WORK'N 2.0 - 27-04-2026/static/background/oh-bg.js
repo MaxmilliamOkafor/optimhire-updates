@@ -317,6 +317,10 @@ loadHandoff();
   var REED_HOST_RE = /(^|\.)reed\.co\.uk$/i;
   var ATS_HOST_RE = /softgarden|heyrecruit|careers\.hibob|hr-manager|jobylon|teamdash|traffit|people-jobs|revolutpeople|isolvedhire|talemetry|careers-page\.com|zohorecruit|greenhouse|lever\.co|myworkdayjobs|workday|ashbyhq|smartrecruiters|workable|bamboohr|breezy|jazzhr|resumatorapi|jobvite|recruitee|rippling|comeet|paylocity|manatal|freshteam|recooty|gohire|icims|taleo|oraclecloud|careers\.oracle\.com|successfactors|ultipro|teamtailor|pinpointhq|avature/i;
   var _fetch = self.fetch.bind(self);
+  self.__ohRawFetch = _fetch;          // two-tabs.js asks for a job by its id
+  /* 30 Dec 2026: the server stopped honouring ?jobsite= (asked for Greenhouse, it sent LinkedIn), and
+     every such question prepares one more job there. Seen once, it is not asked that way for 6 h. */
+  var _siteFilterDeadUntil = 0;
 
   function noteTier(tier, site, heldBack) {
     var sig = tier + '|' + (site || '') + '|' + (heldBack || '');
@@ -421,6 +425,7 @@ loadHandoff();
   var _bestRank = null;
   function siteRank(k) { var i = SITE_ORDER.indexOf(k); return i < 0 ? 999 : i; }
   async function firstJobFrom(tiers, url, init, excludeId) {
+    if (Date.now() < _siteFilterDeadUntil) return null;
     var deadline = Date.now() + BUDGET_MS;
     function take(r, tier) {
       if (!r) return 'timeout';
@@ -429,6 +434,7 @@ loadHandoff();
       /* An ATS jobsite's answer counts only when the job really is on an ATS or company site — a
          server that ignored the jobsite and sent its default (a Reed / board job) is no hit. */
       var wrongKind = tier === 'ATS' && r.job && /^(reed|board)$/.test(jobKind(r.job));
+      if (wrongKind) _siteFilterDeadUntil = Date.now() + 6 * 3600 * 1000;
       if (r.res && !wrongKind && !(excludeId && String((r.job && r.job.copilot_job_id) || '') === excludeId)) {
         return { res: r.res, tier: tier, site: r.site };
       }
@@ -447,6 +453,7 @@ loadHandoff();
         for (var i = 0; i < order.length; i++) {
           var hit = take(await within(pool.results[i], deadline - Date.now()), tiers[t][0]);
           if (hit === 'timeout') { pool.stop(); return 'timeout'; }
+          if (!hit && Date.now() < _siteFilterDeadUntil) { pool.stop(); return null; }
           if (hit) { pool.stop(); if (hit.site) _bestRank = siteRank(hit.site); return hit; }
         }
       }
@@ -1549,8 +1556,13 @@ loadHandoff();
   }
 })();
 
+/* 20. LinkedIn in one tab, ATS sites in another, side by side (two-tabs.js); index.lane.js is the
+   second tab's copy of index.js: run tools/make-lane.py after every change of index.js. */
+importScripts('two-tabs.js');
 importScripts('index.js');
 try { self.__ohEndListenerCapture(); } catch (_) {}
+try { self.__ohTwoTabsLoaded(); } catch (_) {}
+importScripts('index.lane.js');
 /* 12. The CSV Job Queue runs here, not in the Queue Manager tab (queue-runner.js). */
 importScripts('queue-runner.js');
 
@@ -1579,8 +1591,7 @@ importScripts('queue-runner.js');
     Object.defineProperty(aa, key, { configurable: true, enumerable: true, get: function () { return review ? own : capped; } });
   }
   try {
-    Object.getOwnPropertyNames(self).forEach(function (name) {
-      var req = /^parcelRequire/.test(name) ? self[name] : null;
+    var tune = self.__ohTune = function (req) {
       if (typeof req !== 'function' || !req.cache) return;
       Object.keys(req.cache).forEach(function (id) {
         var ex = req.cache[id] && req.cache[id].exports;
@@ -1592,7 +1603,8 @@ importScripts('queue-runner.js');
         if (typeof aa.loginWaitDuration === 'number') perMode(aa, 'loginWaitDuration', aa.loginWaitDuration, Math.min(aa.loginWaitDuration, LOGIN_WAIT_S));
         if (typeof aa.fastAutoSkipDuration === 'number') aa.fastAutoSkipDuration = Math.max(aa.fastAutoSkipDuration, AUTO_SKIP_S);
       });
-    });
+    };
+    Object.getOwnPropertyNames(self).forEach(function (name) { if (/^parcelRequire/.test(name)) tune(self[name]); });
   } catch (_) {}
 })();
 
@@ -1678,3 +1690,5 @@ importScripts('queue-runner.js');
     chrome.tabs.onRemoved.addListener(function (tabId) { delete pending[tabId]; });
   } catch (_) {}
 })();
+
+try { self.__ohTwoTabsResume(); } catch (_) {}

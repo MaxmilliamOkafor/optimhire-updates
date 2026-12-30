@@ -38,6 +38,8 @@
     'ohAutoTrigger',          // "Auto-fill on supported ATS pages" toggle
     'ohFreshBadges',          // freshness badges opt-in
     'ohPreferAts',            // "ATS first, Reed last" queue order
+    'ohTwoTabs',              // an ATS tab beside a run started on optimhire.com
+    'ohTakenJobs',            // jobs already handed to one of the two tabs
     'ohQaMemory',             // remembered answers
     'ohWorkdayLogin',         // Workday e-mail + password, and which company sites have an account
     'appAccountEmail',        // "Applications account" (used for Workday too)

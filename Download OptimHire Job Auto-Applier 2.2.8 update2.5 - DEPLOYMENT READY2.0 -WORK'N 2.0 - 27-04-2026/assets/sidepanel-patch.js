@@ -2689,6 +2689,14 @@
     '#oh-queue-card .qc-run-tally,#oh-queue-card .qc-run-tier{font-size:11.5px;color:var(--oh-muted)}',
     '#oh-queue-card .qc-run-tally b{font-weight:500}',
     '#oh-queue-card .qc-run-tier{margin-top:2px}',
+    '#oh-queue-card .qc-run[style=""]+.qc-two,#oh-queue-card .qc-run:not([style*="none"])+.qc-two{margin-top:12px}',
+    '#oh-queue-card .qc-idle:not([style*="none"])~.qc-two{margin-top:8px}',
+    '#oh-queue-card .qc-two-row{margin-bottom:10px}',
+    '#oh-queue-card .qc-two+.qc-live{margin-top:12px;padding-top:12px;border-top:1px solid var(--oh-line)}',
+    '#oh-queue-card .qc-two-now{font-size:11.5px;color:var(--oh-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '#oh-queue-card .qc-two .qc-btn{flex:none}',
+    '#oh-queue-card .qc-two .qc-btn.qc-stop{width:100%}',
+    '#oh-queue-card #oh-qc-two-note:not(:empty){margin-top:6px}',
     '#oh-queue-card .qc-live-top{display:flex;align-items:flex-start;gap:10px}',
     '#oh-queue-card .qc-now{flex:1;min-width:0;overflow-wrap:anywhere}',
     '#oh-queue-card .qc-mini{flex:none;height:28px;padding:0 10px;border:1px solid var(--oh-line);border-radius:8px;background:var(--oh-surface);font-size:12px;font-weight:500;cursor:pointer}',
@@ -2920,13 +2928,20 @@
         '</div>' +
         '<div class="qc-body">' +
         '<div class="qc-now-block">' +
-          '<div id="oh-qc-idle" class="qc-idle">Nothing running. Press Start auto-apply, or open the queue to add your own jobs.</div>' +
+          '<div id="oh-qc-idle" class="qc-idle">Nothing running.</div>' +
           /* Live OptimHire run: where it is in its queue, as it applies. */
           '<div id="oh-qc-run" class="qc-run" style="display:none">' +
             '<div class="qc-run-top"><span id="oh-qc-run-label">OptimHire queue</span><b id="oh-qc-run-pos">0</b></div>' +
             '<div class="qc-bar"><div id="oh-qc-run-bar"></div></div>' +
             '<div id="oh-qc-run-tally" class="qc-run-tally"></div>' +
             '<div id="oh-qc-run-tier" class="qc-run-tier" style="display:none"></div>' +
+          '</div>' +
+          /* LinkedIn in one tab, ATS sites in the other (static/background/two-tabs.js). */
+          '<div id="oh-qc-two" class="qc-two">' +
+            '<div id="oh-qc-two-first" class="qc-two-row" style="display:none"></div>' +
+            '<div id="oh-qc-two-second" class="qc-two-row" style="display:none"></div>' +
+            '<button id="oh-qc-two-btn" class="qc-btn qc-primary" title="One tab applies on LinkedIn, the other on Greenhouse, Workday, Ashby and the other ATS sites, both from your saved search on optimhire.com.">Start both tabs: LinkedIn + ATS</button>' +
+            '<div id="oh-qc-two-note" class="qc-run-tally" role="status"></div>' +
           '</div>' +
           /* What the automation is doing right now: the latest step, the form being
              filled, and Skip. */
@@ -2971,6 +2986,9 @@
             '<button id="oh-qc-prio" class="qc-item" role="switch" aria-checked="true" ' +
               'title="One-page company sites (Greenhouse, Lever, Ashby, Workable, SmartRecruiters…), then sites that need an account (Workday, iCIMS, SuccessFactors…), company career sites, job boards (LinkedIn, Indeed…), and Reed last. Jobs you tick yourself on optimhire.com keep your order.">' +
               '<span><b>Quickest sites first</b><small>Greenhouse and Lever, then Workday, job boards, Reed last</small></span><span class="qc-toggle"></span></button>' +
+            '<button id="oh-qc-twoset" class="qc-item" role="switch" aria-checked="true" ' +
+              'title="When you start a batch on optimhire.com, a second tab applies to as many ATS jobs from your saved search.">' +
+              '<span><b>Second tab for ATS jobs</b><small>Runs beside a batch you start on optimhire.com</small></span><span class="qc-toggle"></span></button>' +
             '<button id="oh-qc-tailor" class="qc-item" role="switch" aria-checked="false" ' +
               'title="Off: your own CV, unchanged, on every job. On: OptimHire\'s runs use Optimize My Resume and your own list a copy of your CV ordered to the job. Workday always keeps your own CV.">' +
               '<span><b>Tailor my CV to each job</b><small id="oh-qc-tailor-sub">Off: your own CV on every job</small></span><span class="qc-toggle"></span></button>' +
@@ -3038,6 +3056,19 @@
             addLog(on ? 'Queue order: ATS jobs first, Reed last' : 'Queue order: as OptimHire sends them', '');
             refresh();
           });
+        });
+      });
+      var twoSet = document.getElementById('oh-qc-twoset');
+      if (twoSet) twoSet.addEventListener('click', function () {
+        chrome.storage.local.get(['ohTwoTabs'], function (d) { chrome.storage.local.set({ ohTwoTabs: d && d.ohTwoTabs === false }, refresh); });
+      });
+      var twoBtn = document.getElementById('oh-qc-two-btn');
+      if (twoBtn) twoBtn.addEventListener('click', function () {
+        var note = document.getElementById('oh-qc-two-note'), stop = twoBtn.classList.contains('qc-stop');
+        twoBtn.disabled = true; note.textContent = stop ? 'Stopping…' : 'Starting…';
+        chrome.runtime.sendMessage({ type: stop ? 'OH_TWO_STOP' : 'OH_TWO_START' }, function (r) {
+          void chrome.runtime.lastError; twoBtn.disabled = false;
+          note.textContent = (r && r.why) || ''; refresh();
         });
       });
       var tailorLine = document.getElementById('oh-qc-tailor');
@@ -3239,10 +3270,40 @@
       var h = Math.floor(m / 60);
       return h < 24 ? h + 'h ' + (m % 60) + 'm' : Math.floor(h / 24) + 'd ' + (h % 24) + 'h';
     }
+    /* The two tabs, from what each reported to OptimHire's server. */
+    function paintTwo(d) {
+      var run = d.ohTwoRun, lane = d.ohLane2 || {}, btn = document.getElementById('oh-qc-two-btn');
+      var firstOn = nativeLive(d), secondOn = !!lane.on, any = firstOn || secondOn;
+      if (btn && !btn.disabled) {
+        btn.classList.toggle('qc-primary', !any); btn.classList.toggle('qc-stop', any);
+        btn.textContent = any ? (firstOn && secondOn ? 'Stop both tabs' : 'Stop') : 'Start both tabs: LinkedIn + ATS';
+      }
+      [['first', firstOn], ['second', secondOn]].forEach(function (x) {
+        var el = document.getElementById('oh-qc-two-' + x[0]), s = run && run.tabs && run.tabs[x[0]];
+        if (!el) return;
+        var fresh = s && (x[1] || Date.now() - (run.startedAt || 0) < 24 * 3600 * 1000) && (x[1] || s.note || Object.keys(s.jobs || {}).length);
+        el.style.display = fresh ? '' : 'none';
+        if (!fresh) return;
+        var c = { submitted: 0, skipped: 0, closed: 0, error: 0 };
+        Object.keys(s.jobs || {}).forEach(function (k) { if (c[s.jobs[k]] != null) c[s.jobs[k]]++; });
+        var done = c.submitted + c.skipped + c.closed + c.error, of = x[0] === 'first' ? (run.mode === 'batch' && run.total) : s.cap;
+        var name = x[0] === 'second' ? 'ATS tab' : run.mode === 'both' ? 'LinkedIn tab' : run.mode === 'batch' ? 'Your batch' : 'Your run';
+        var now = x[1] && s.now ? s.now.title + (s.now.company ? ' at ' + s.now.company : '') : s.note || (x[1] ? 'Finding the next job…' : 'Stopped');
+        el.innerHTML = '<div class="qc-run-top"><span></span><b></b></div><div class="qc-run-tally"></div><div class="qc-two-now"></div>';
+        el.querySelector('span').textContent = name; el.querySelector('b').textContent = done + (of ? ' of ' + of : '') + ' done';
+        el.querySelector('.qc-run-tally').innerHTML = '<b style="color:var(--qc-ok)">' + c.submitted + ' submitted</b> · <span style="color:var(--qc-warn)">' + c.skipped + ' skipped</span> · ' + c.closed + ' closed' +
+          (c.error ? ' · <span style="color:var(--qc-bad)">' + c.error + ' not sent</span>' : '');
+        var n = el.querySelector('.qc-two-now'); n.textContent = now; n.title = now;
+      });
+      return !!(run && run.tabs && run.tabs.first && (firstOn || Object.keys(run.tabs.first.jobs || {}).length));
+    }
     function updateRun(d, map) {
+      var twoShown = paintTwo(d);
       var now = Date.now();
       var live = nativeLive(d);
-      var mjc = parseInt(d.matchingJobCount, 10) || 0;
+      _twoShown = twoShown;
+      /* A batch is as long as you made it, not everything OptimHire matched ("3 of 478" for a batch of 10). */
+      var tr = d.ohTwoRun, mjc = tr && tr.mode === 'batch' ? tr.total || 0 : tr && tr.mode === 'both' ? 0 : parseInt(d.matchingJobCount, 10) || 0;
       var run = (d[RUN_KEY] && typeof d[RUN_KEY] === 'object') ? Object.assign({}, d[RUN_KEY]) : null;
       if (live) {
         var userStarted = now - _userStartTs < 15000 && run && run.start < _userStartTs;
@@ -3282,9 +3343,11 @@
       }
       paintRun(run);
     }
+    var _twoShown = false;
     function paintRun(run) {
       var box = document.getElementById('oh-qc-run');
       if (!box) return;
+      if (_twoShown) { box.style.display = 'none'; return; }      // the same run, counted by paintTwo
       if (!run || !run.summary) { box.style.display = 'none'; return; }
       var s = run.summary;
       box.style.display = '';
@@ -3381,7 +3444,7 @@
           var ind = document.getElementById('oh-qc-indicator');
           if (ind) ind.style.display = d[KEY_ACTIVE] ? '' : 'none';
         });
-        chrome.storage.local.get(['ohHarvestedJobs', RUN_KEY, 'matchingJobCount', 'isAutoProcessStartJob',
+        chrome.storage.local.get(['ohHarvestedJobs', RUN_KEY, 'matchingJobCount', 'ohTwoRun', 'ohLane2', 'ohTwoTabs', 'isAutoProcessStartJob',
                                   'isManuallyStartJob', 'autoApplyState', 'ohAutomationDisabled',
                                   'ohPreferAts', 'ohQueueTier', 'ohTailorCv', 'ohAutoTrigger', KEY_ACTIVE], function (d) {
           try {
@@ -3393,6 +3456,8 @@
             if (lv) lv.style.display = running ? '' : 'none';
             var pl = document.getElementById('oh-qc-prio');
             if (pl) pl.setAttribute('aria-checked', d && d.ohPreferAts === false ? 'false' : 'true');
+            var tw = document.getElementById('oh-qc-twoset');
+            if (tw) tw.setAttribute('aria-checked', d && d.ohTwoTabs === false ? 'false' : 'true');
             paintKo();
             paintAudit();
             var tl = document.getElementById('oh-qc-tailor'), ts = document.getElementById('oh-qc-tailor-sub');
