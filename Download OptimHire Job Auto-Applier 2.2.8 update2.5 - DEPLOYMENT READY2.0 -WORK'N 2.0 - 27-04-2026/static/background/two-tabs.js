@@ -575,5 +575,18 @@
       });
     });
   };
+  /* The first tab's run survives its page (run-keeper.js); the second tab has its own watch above. */
+  try {
+    importScripts('run-keeper.js');
+    self.__ohRunKeeper({
+      ready: ready,
+      off: function () { return off; },
+      laneOn: function () { return lane.on; },
+      sides: function () {
+        return [{ name: 'first', store: { get: get, set: set }, tab: function () { return mainTab; }, send: toFirst,
+          moveTo: function (id) { mainTab = id; return set({ copilotTabId: id, ohJobTab: { id: id, ts: Date.now() } }); } }];
+      }
+    });
+  } catch (e) { log('run keeper: ' + ((e && e.message) || e)); }
   self.__ohTwoTabsState = function () { return { lane: lane, run: run, counts: { first: run && run.tabs.first ? tally(run.tabs.first) : null, second: run && run.tabs.second ? tally(run.tabs.second) : null } }; };
 })();

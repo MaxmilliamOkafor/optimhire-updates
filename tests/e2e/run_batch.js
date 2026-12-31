@@ -69,7 +69,7 @@ const COUNT=()=>{ window.__presses=0; document.addEventListener('click',e=>{ con
   await set({isAutoProcessStartJob:true,autoApplyBatch:{batch_id:7,mode:'fast'},autoApplyState:{isActive:true}}); await sleep(7000);
   await qm.evaluate(()=>new Promise(r=>chrome.storage.local.remove(['autoApplyBatch','autoApplyState'],r))); await set({isAutoProcessStartJob:false}); await sleep(12000);
   check(await sp.evaluate(()=>window.__starts)===0,'the batch ended: your whole queue is not started after it');
-  await set({isAutoProcessStartJob:true,autoApplyState:{isActive:true}}); await sleep(8000);
+  await set({isAutoProcessStartJob:true,autoApplyState:{isActive:true}}); await sleep(3000);
   await qm.evaluate(()=>new Promise(r=>chrome.storage.local.remove(['autoApplyState'],r))); await set({isAutoProcessStartJob:false}); await sleep(12000);
   check(await sp.evaluate(()=>window.__starts)>=1,'a normal run that stopped early: "Start auto-apply" (its new name) is pressed again');
   console.log(bad?`\n${bad} FAILED`:'\nALL PASS'); await ctx.close(); srv.close(); process.exit(bad?1:0);

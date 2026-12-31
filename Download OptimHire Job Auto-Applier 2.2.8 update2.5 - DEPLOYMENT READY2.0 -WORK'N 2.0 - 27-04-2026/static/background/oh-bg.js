@@ -1627,6 +1627,14 @@ importScripts('queue-runner.js');
         try { Promise.resolve(chrome.tabs.update(tabId, { autoDiscardable: !msg.hold })).catch(function () {}); } catch (_) {}
         return false;
       }
+      /* "OptimHire is applying here" also in the job page's frames: an application form is often one
+         of another site's (Greenhouse, Workable inside a company page), and Job Genie and Jobright
+         there could not see the mark (31 Dec 2026). */
+      if (msg.type === 'OH_RUN_MARK') {
+        if (typeof tabId !== 'number' || (sender.frameId || 0) !== 0) return false;
+        try { chrome.scripting.executeScript({ target: { tabId: tabId, allFrames: true }, args: [String(Date.now())], func: function (t) { try { if (window.top !== window.self && document.documentElement) document.documentElement.setAttribute('data-oh-run', t); } catch (_) {} } }).catch(function () {}); } catch (_) {}
+        return false;
+      }
       if (msg.type === 'OH_WHOAMI') {            // a page asks which tab it is (content scripts cannot tell)
         try { reply({ tabId: typeof tabId === 'number' ? tabId : null, frameId: sender.frameId || 0 }); } catch (_) {}
         return false;

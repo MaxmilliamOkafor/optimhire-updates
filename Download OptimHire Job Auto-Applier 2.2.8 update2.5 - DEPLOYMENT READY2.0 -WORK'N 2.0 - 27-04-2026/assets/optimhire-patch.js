@@ -1154,7 +1154,9 @@
   /* A Workday page the Workday engine (assets/wd-engine.js) is applying on:
      everything here that fills fields or presses buttons leaves it alone —
      two fillers on one form undo each other. */
-  const wdEngineOwns = () => { try { return !!(window.__ohWdEngine && window.__ohWdEngine.owns()); } catch (_) { return false; } };
+  /* …and the LinkedIn Easy Apply driver (assets/li-easy.js) the same way: two hands pressing Next
+     skipped a page before its questions were read (30 Dec 2026). */
+  const wdEngineOwns = () => { try { return !!((window.__ohWdEngine && window.__ohWdEngine.owns()) || (window.__ohLi && window.__ohLi.owns())); } catch (_) { return false; } };
   /* Another job-autofill extension driving this page — its own "Automation In Progress"-style
      panel on screen (the Jobright / LazyApply-style build's #ua-ctrl, or any fixed panel saying it
      is applying / filling). Outside our own run, ours keeps out of that page: no auto-fill, no
@@ -1176,6 +1178,11 @@
      neither fill nor press Next / Submit; the filling side is also held by
      assets/autofill-coordinator.js, the file Job Genie and Jobright share. */
   let _ownedLoggedFor = '';
+  /* This tab is the one OUR run is applying in. Job Genie puts its LinkedIn mark on every page while
+     its switch is on, so during our run it kept us off the form it then left half answered: 14 of 29
+     jobs, 30 Dec 2026. In our own job tab the mark is not a claim (Job Genie reads data-oh-run and
+     stands aside). LazyApply's run still is. */
+  let _ourRunHere = false;
   function ownedByAnotherTool() {
     let doc = document;
     try { if (window.top !== window.self && window.top.document) doc = window.top.document; } catch (_) {}
@@ -1188,7 +1195,7 @@
         const p = doc.getElementById('autoFillTemplate');
         if (p && p.getClientRects().length) who = 'LazyApply';
       }
-      if (!who && /(^|\.)linkedin\.com$/i.test(location.hostname) && h && h.getAttribute('data-jg-linkedin') === 'on') who = 'Job Genie';
+      if (!who && !_ourRunHere && /(^|\.)linkedin\.com$/i.test(location.hostname) && h && h.getAttribute('data-jg-linkedin') === 'on') who = 'Job Genie';
     } catch (_) {}
     if (who && _ownedLoggedFor !== location.href) { _ownedLoggedFor = location.href; LOG(`${who} is applying on this page — OptimHire leaves it alone (no filling, no Submit)`); }
     return !!who;
@@ -11866,16 +11873,45 @@
     }).catch(() => {});
   })();
 
+  /* What the LinkedIn Easy Apply driver (assets/li-easy.js) needs from here. */
+  if (window.top === window.self && /(^|\.)linkedin\.com$/i.test(location.hostname)) {
+    const appNow = async () => { const st = (await ST.get(['autoApplyState'])).autoApplyState; return (st && st.isActive && st.applicationDetails) || null; };
+    window.__ohLiHooks = {
+      log: LOG,
+      knockout: (q, opts) => window.__ohKnockout(q, opts),
+      remembered: (q) => window.__ohQaLookup(q),
+      guess: async (q) => { const p = await getProfile(); await loadQaMemory(); return guessValue(q, p) || ''; },
+      home: async () => { const p = await getProfile(); return [p.city, p.country].filter(Boolean).join(', '); },
+      mode: () => _masterOff || _runState.paused ? 'paused' : _runState.review || autoSubmitBlockedHere() ? 'review' : 'send',
+      mine: async () => { const m = await isAutomationActive() && await isActiveJobTab(); if (m) _ourRunHere = true; return m; },
+      lazy: () => ownedByAnotherTool(),
+      application: appNow,
+      skip: (why) => requestSkipCurrent(why),
+      submitted: () => markSubmitAttempted(),
+      success: async (app) => {
+        const now = await appNow();
+        if (!now || !app || String(now.copilot_job_id) !== String(app.copilot_job_id)) return;       // already reported
+        LOG('LinkedIn: OptimHire has not noticed the confirmation, telling it');
+        chrome.runtime.sendMessage({ type: 'COMPLEX_FORM_SUCCESS', message: 'Your application was sent to', url: location.href, success_next_job: true }).catch(() => {});
+      },
+    };
+  }
+
   /* html[data-oh-run] = the time, refreshed every 3 s while an OptimHire run is
      applying in this tab; removed when it stops. Jobright (foreignRunActive) and
      the shared autofill-coordinator read it and leave the page to OptimHire. */
   if (window.top === window.self && !/(^|\.)optimhire\.com$/i.test(location.hostname)) {
     const markRun = async () => {
       let on = false;
-      try { on = !_masterOff && !ownedByAnotherTool() && await isAutomationActive() && await isActiveJobTab(); } catch (_) {}
+      try { _ourRunHere = !_masterOff && await isAutomationActive() && await isActiveJobTab(); on = _ourRunHere && !ownedByAnotherTool(); } catch (_) {}
       try {
         const h = document.documentElement; if (!h) return;
-        if (on) h.setAttribute('data-oh-run', String(Date.now()));
+        if (on) {
+          h.setAttribute('data-oh-run', String(Date.now()));
+          /* A form in another site's frame: marked there too (oh-bg.js, section 18). */
+          if ([...document.querySelectorAll('iframe')].some(f => { const b = f.getBoundingClientRect(); return b.width > 250 && b.height > 150; }))
+            Promise.resolve(chrome.runtime.sendMessage({ type: 'OH_RUN_MARK' })).catch(() => {});
+        }
         else if (h.hasAttribute('data-oh-run')) h.removeAttribute('data-oh-run');
       } catch (_) {}
     };
