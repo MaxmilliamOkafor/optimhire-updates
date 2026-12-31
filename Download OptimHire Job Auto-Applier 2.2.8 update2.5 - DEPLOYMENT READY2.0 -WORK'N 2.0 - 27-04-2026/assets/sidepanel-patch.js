@@ -55,6 +55,15 @@
   }
   _spNativeSetInterval(_spRefreshEngaged, 5000);
   setTimeout(_spRefreshEngaged, 500);
+  /* A run that starts (or ends) is seen at once, not up to 5 s later. */
+  try {
+    chrome.storage.onChanged.addListener(function (c, a) {
+      if (a !== 'local') return;
+      for (var i = 0; i < _SP_KEYS.length; i++) {
+        if (c[_SP_KEYS[i]] && _SP_KEYS[i] !== 'ohAutoApplyEngagedTs') { _spRefreshEngaged(); return; }
+      }
+    });
+  } catch (_) {}
 
   function setInterval(fn, ms) {
     return _spNativeSetInterval(function () {
@@ -1919,6 +1928,10 @@
     try {
       chrome.storage.onChanged.addListener(function (c, a) {
         if (a === 'local' && c[KEY_ENGAGED]) _engaged = !!c[KEY_ENGAGED].newValue;
+        /* A run noted the moment it starts: one that dies within seconds
+           used to end between two checks and was never started again. */
+        if (a === 'local' && ((c.isAutoProcessStartJob && c.isAutoProcessStartJob.newValue === true) ||
+                              (c.isManuallyStartJob && c.isManuallyStartJob.newValue === true))) tick();
       });
     } catch (_) {}
     function setEngaged(v) {
