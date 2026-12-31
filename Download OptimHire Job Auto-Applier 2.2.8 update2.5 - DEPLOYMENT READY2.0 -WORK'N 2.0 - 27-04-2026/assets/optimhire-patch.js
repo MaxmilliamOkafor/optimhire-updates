@@ -1776,6 +1776,12 @@
     const _orig = chrome.runtime.sendMessage.bind(chrome.runtime);
     chrome.runtime.sendMessage = function (msg, ...args) {
       try {
+        /* LinkedIn's form is in the hands of li-easy.js: OptimHire's own checker reads it half filled and called it
+           "Missing Questions" (batch 535, jobs 34 and 35). The driver says itself what is missing. */
+        if (window.__ohLi && window.__ohLi.owns() && msg && msg.type === 'COMPLEX_FORM_ERROR' && (RESCUABLE_ERR_RE.test(String(msg.errorType || '')) || msg.errorType === 'buttonNotFound')) {
+          LOG(`LinkedIn: "${msg.errorType}" from OptimHire's checker left out, the form is still being answered`);
+          return Promise.resolve();
+        }
         if (isRescuableError(msg)) {
           /* Already rescued this page → the job is done; ignore late echoes. */
           if (_rescuedUrl === location.href && Date.now() - _rescuedTs < 60_000) return Promise.resolve();
@@ -3690,7 +3696,7 @@
       relocate: true, remote: true, hybrid: true, onsite: true,
       travel: true, shifts: true, startSoon: true, anyEmploymentType: true,
       over18: true, backgroundCheck: true, drugTest: true, essentialFunctions: true,
-      driversLicence: null, clearance: false,
+      driversLicence: true, clearance: false,
       previouslyEmployed: false, relatives: false, nonCompete: false, convicted: false,
       englishFluent: true,
       /* You never need visa sponsorship: every "will you require
@@ -3705,6 +3711,7 @@
       confirmed: false,
     };
     const saved = Object.assign({}, _ko || {});
+    if (saved.driversLicence == null) delete saved.driversLicence;                                       // never chosen: as in your profile
     for (const k of ['yearsExperience', 'highestDegree', 'salary']) if (saved[k] === '' || saved[k] == null) delete saved[k];   // empty = the default
     const f = Object.assign(base, saved);
     f.workCountries = (Array.isArray(f.workCountries) ? f.workCountries : String(f.workCountries || '').split(/[,;]/)).map(koCanon).filter(Boolean);
@@ -9211,8 +9218,10 @@
       if (!LIMIT_RE.test(box) || !(await isActiveJobTab())) return;
       told = true; LOG('LinkedIn: daily Easy Apply limit reached');
       chrome.runtime.sendMessage({ type: 'OH_LINKEDIN_LIMIT' }).catch(() => {});
+      setTimeout(() => { told = false; }, 20000);                      // LinkedIn changes jobs without loading a new page
     };
     setInterval(look, 3000);
+    window.__ohLiLimit = () => { const b = [...document.querySelectorAll('dialog[open],[role="dialog"]')].some(e => LIMIT_RE.test(e.innerText || '')); if (b) look(); return b; };
   }
 
   /* ── T10: HiringCafe navigation ──────────────────────────── */
@@ -11885,6 +11894,8 @@
       mode: () => _masterOff || _runState.paused ? 'paused' : _runState.review || autoSubmitBlockedHere() ? 'review' : 'send',
       mine: async () => { const m = await isAutomationActive() && await isActiveJobTab(); if (m) _ourRunHere = true; return m; },
       lazy: () => ownedByAnotherTool(),
+      limit: () => !!(window.__ohLiLimit && window.__ohLiLimit()),
+      history: () => ({ work: (_koCv && _koCv.work) || [], education: (_koCv && _koCv.education) || [] }),
       application: appNow,
       skip: (why) => requestSkipCurrent(why),
       submitted: () => markSubmitAttempted(),

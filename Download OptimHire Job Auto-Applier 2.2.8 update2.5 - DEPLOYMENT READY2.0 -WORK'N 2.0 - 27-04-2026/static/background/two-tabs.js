@@ -17,6 +17,10 @@
  *              then counted as applied without being sent, and two jobs opened at once in one tab
  *              (batch 500, 30 Dec: jobs 1 and 2 "applied" 2 s apart, job 3 never reported).
  *  Counts      taken from what is reported to OptimHire's server, per application (ohTwoRun).
+ *  LinkedIn's  after LinkedIn's daily Easy Apply limit nothing stops: the LinkedIn jobs of the run are put
+ *  limit       aside (ohLiLater, taken up first once LinkedIn allows it again) and the first tab goes on
+ *              with the other job sites. It used to stop the run, the batch then said "paused", and every
+ *              Resume stopped at the next LinkedIn job (batch 535, 31 Dec: 38 of 50).
  *  Batches     a batch that stops part-way (its page kept saying "running") is taken up again, and a
  *              job that never got a result is reported so the server does not wait for it.
  */
@@ -25,7 +29,7 @@
   'use strict';
   importScripts('/assets/lane-storage.js');
   var ST = chrome.storage.local, API = 'https://optimhire.com/api/v1', SITE = 'https://optimhire.com/index.php/';
-  var PRE = self.__ohLaneKeys.pre, LANE = self.__ohLaneKeys.state, RUN = 'ohTwoRun', TAKEN = 'ohTakenJobs';
+  var PRE = self.__ohLaneKeys.pre, LANE = self.__ohLaneKeys.state, RUN = 'ohTwoRun', TAKEN = 'ohTakenJobs', LIMIT = 'ohLiLimit', LATER = 'ohLiLater';
   var MIN = 60000;
   function get(k) { return new Promise(function (r) { ST.get(k, function (d) { void chrome.runtime.lastError; r(d || {}); }); }); }
   function set(o) { return new Promise(function (r) { ST.set(o, function () { void chrome.runtime.lastError; r(); }); }); }
@@ -39,12 +43,25 @@
   var lane = { on: false, tab: null, cap: 0, handed: 0 };       // the second tab
   var run = null;                                               // what the panel shows
   var mainTab = null, mainLive = false, off = false, twoOn = true;
-  var ready = get([LANE, RUN, 'copilotTabId', 'isAutoProcessStartJob', 'ohAutomationDisabled', 'ohTwoTabs']).then(function (d) {
+  /* LinkedIn says "continue applying tomorrow", not at what time: one LinkedIn job is tried again every 4 hours. */
+  var LIMIT_FOR = 4 * 60 * MIN, limitUntil = 0, later = [], autoGo = false;
+  var LIMIT_NOTE = 'LinkedIn\'s daily Easy Apply limit is reached: going on with the other job sites';
+  function limited() { return Date.now() < limitUntil; }
+  var ready = get([LANE, RUN, 'copilotTabId', 'isAutoProcessStartJob', 'ohAutomationDisabled', 'ohTwoTabs', LIMIT, LATER]).then(function (d) {
     if (d[LANE]) lane = d[LANE];
     run = d[RUN] || null;
     mainTab = d.copilotTabId == null ? null : d.copilotTabId; mainLive = !!d.isAutoProcessStartJob;
     off = d.ohAutomationDisabled === true; twoOn = d.ohTwoTabs !== false;
+    limitUntil = Number(d[LIMIT]) || 0; later = Array.isArray(d[LATER]) ? d[LATER] : [];
   });
+  function saveLater() { var o = {}; o[LATER] = later = later.slice(-300); return set(o); }
+  /* A LinkedIn job the limit kept back: free again when the limit is over. */
+  function putAside(j) {
+    if (!j || !j.id) return;
+    if (!later.some(function (x) { return x.id === j.id; })) { later.push({ id: String(j.id), title: j.title || '', url: j.url || '' }); saveLater(); }
+    take(j.id, Math.max(MIN, limitUntil - Date.now()));
+  }
+  function onLinkedIn(url) { return /^https?:\/\/([^/]+\.)?linkedin\.com\//i.test(url || ''); }
   function saveLane() { var o = {}; o[LANE] = lane; return set(o); }
   function saveRun() { var o = {}; o[RUN] = run; return set(o); }
   function side(which) {
@@ -162,7 +179,7 @@
 
   /* The next job of a kind that nobody has had: {id,title} or null when the list is through. */
   function pick(kind) {
-    var L = lists[kind] || (lists[kind] = { q: [], g: 0, p: 1, found: 0, pass: 0 });
+    var L = lists[kind] || (lists[kind] = { q: kind === 'linkedin' ? later.slice() : [], g: 0, p: 1, found: 0, pass: 0 });
     return loadTaken().then(function step(t) {
       while (L.q.length) { var j = L.q.shift(); if (!(t[j.id] > Date.now()) && !j.closed) { L.found++; return j; } }
       return tries(loadSearch, 3).then(function (s) {
@@ -194,6 +211,7 @@
       return pickOne(kind).then(function (j) {
         if (!j) { s.note = kind === 'linkedin' ? 'No more LinkedIn jobs in your search' : 'No more ATS jobs in your search'; saveRun(); return noMore('No more jobs available'); }
         take(j.id, 2 * 60 * MIN);
+        if (later.some(function (x) { return x.id === j.id; })) { later = later.filter(function (x) { return x.id !== j.id; }); saveLater(); }
         return raw(base + '?job_id=' + encodeURIComponent(j.id), init).then(function (res) {
           if (res.status === 401 || res.status === 403) return res;
           return res.text().then(function (text) {
@@ -218,7 +236,7 @@
     var s = side(which), src = d.source || {};
     s.now = { id: String(d.copilot_job_id || ''), app: String(d.application_id || ''), title: src.job_title || '', company: src.company_name || '', url: src.apply_now_url || '', at: Date.now() };
     if (s.now.app && !s.jobs[s.now.app]) s.jobs[s.now.app] = 'open';
-    s.note = '';
+    s.note = which === 'first' && limited() ? LIMIT_NOTE : '';
     saveRun();
   }
 
@@ -229,7 +247,7 @@
     var s = side(which), what = CODES[code]; if (!what) return;
     if (s.jobs[app] === 'submitted') return;
     s.jobs[app] = what;
-    if (s.now && s.now.app === app) take(s.now.id, (what === 'submitted' ? 60 * 24 : what === 'closed' ? 30 * 24 : 72) * 60 * MIN);
+    if (s.now && s.now.app === app && !(what === 'skipped' && later.some(function (x) { return x.id === s.now.id; }))) take(s.now.id, (what === 'submitted' ? 60 * 24 : what === 'closed' ? 30 * 24 : 72) * 60 * MIN);
     saveRun();
   }
   function wrapFetch(which, real) {
@@ -248,8 +266,8 @@
             return nextFrom('ats', 'second', url, init).then(function (r) { if (r.ok) { lane.handed++; saveLane(); } return r; });
           });
           if (which === 'first') return ready.then(function () {
-            if (!batch && !byId && run && run.mode === 'both') return nextFrom('linkedin', 'first', url, init);
-            return firstAsIs(real, args, batch && decodeURIComponent(batch[1]));
+            if (!batch && !byId && run && run.mode === 'both') return nextFrom(limited() ? 'ats' : 'linkedin', 'first', url, init);
+            return firstAsIs(real, args, batch && decodeURIComponent(batch[1]), byId ? 0 : 15);
           });
         }
       } catch (_) {}
@@ -257,7 +275,7 @@
     };
   }
   /* A run you started on optimhire.com: its jobs, as they come. */
-  function firstAsIs(real, args, batchId) {
+  function firstAsIs(real, args, batchId, pass) {
     return real.apply(self, args).then(function (res) {
       if (!res.ok) return res;
       return res.clone().json().then(function (b) {
@@ -268,6 +286,15 @@
         }
         opened('first', d); side('first').live = true; take(d.copilot_job_id, 2 * 60 * MIN);
         if (batchId) onBatch(batchId, d.batch || {});
+        if (pass > 0 && limited() && onLinkedIn(d.source.apply_now_url)) {
+          var app = String(d.application_id || '');
+          putAside(side('first').now);
+          return api('/application/' + encodeURIComponent(app) + '/status', { method: 'PUT', data: { status: '4', status_message: 'LinkedIn daily Easy Apply limit: put aside for later', applied_screenshot_url: '', screenshot_txt: '',
+            error: JSON.stringify({ reason: 'linkedin_limit' }), ats_name: 'linkedin', job_apply_type: 1 } }).then(function () {
+            record('first', app, '4');
+            return batchId ? firstAsIs(real, args, batchId, pass - 1) : nextFrom('ats', 'first', args[0], args[1]);
+          }, function () { return res; });
+        }
         return res;
       }, function () { return res; });
     });
@@ -515,8 +542,20 @@
     if (msg.type === 'OH_TWO_STOP') { userStop = Date.now(); if (mainLive) toFirst({ type: 'AUTO_APPLY_STOP' }); stopLane(); reply({ ok: true }); return undefined; }
     if (msg.type === 'OH_TWO_SKIP') { toLane({ action: 'AUTO_APPLY_SKIP', skipReason: 'user_skip', status: '4' }); reply({ ok: true }); return undefined; }
     if (msg.type === 'OH_LINKEDIN_LIMIT' && sender && sender.tab && sender.tab.id === mainTab && mainLive) {
-      side('first').note = 'LinkedIn says you have reached today\'s Easy Apply limit'; saveRun(); userStop = Date.now();
-      toFirst({ type: 'AUTO_APPLY_STOP' }); return undefined;
+      var at = side('first').now;
+      if (!at || !onLinkedIn(at.url) || later.some(function (x) { return x.id === at.id; })) return undefined;       // said twice by the same page
+      limitUntil = Date.now() + LIMIT_FOR; var lim = {}; lim[LIMIT] = limitUntil; set(lim);
+      side('first').note = LIMIT_NOTE; putAside(at); saveRun(); log(LIMIT_NOTE);
+      /* OptimHire may still be opening this job (its state names the one before): a skip now would be lost or undone. */
+      (function when(left) {
+        return get(['autoApplyState', 'isAutoProcessStartJob', 'isAutoApplyPaused']).then(function (d) {
+          var ad = (d.autoApplyState || {}).applicationDetails, now = side('first').now;
+          if (!d.isAutoProcessStartJob || !now || now.id !== at.id || left <= 0) return null;
+          if (d.isAutoApplyPaused || !ad || String(ad.copilot_job_id) !== at.id || Date.now() - at.at < 7000) return wait(500).then(function () { return when(d.isAutoApplyPaused ? left : left - 1); });
+          return toFirst({ action: 'AUTO_APPLY_SKIP', skipReason: 'auto_skip', status: '4', status_message: 'LinkedIn daily Easy Apply limit: put aside for later', applicationDetails: ad });
+        });
+      })(80);
+      return undefined;
     }
     /* Your Stop, from the panel or optimhire.com, stops both. */
     if (msg.type === 'AUTO_APPLY_STOP' || msg.type === 'MANUAL_APPLY_STOP') { userStop = Date.now(); stopLane(); }
@@ -546,7 +585,7 @@
         }).then(function () { return set({ copilotTabId: tab }); }).then(function () {
           log('batch ' + r.batch + ' stopped at ' + p.done + ' of ' + p.total + ': carrying on (' + r.resumed + '/3)');
           s.live = true; s.note = ''; saveRun();
-          toFirst({ action: 'START_AUTO_APPLY_BATCH', batchId: r.batch });
+          autoGo = true; toFirst({ action: 'START_AUTO_APPLY_BATCH', batchId: r.batch });
         });
       });
     }).catch(function (e) { log('batch check: ' + ((e && e.message) || e)); });
@@ -558,6 +597,8 @@
     if (c.isAutoProcessStartJob) {
       var was = mainLive; mainLive = !!c.isAutoProcessStartJob.newValue;
       if (was && !mainLive) afterFirst(mainTab);
+      /* Resume on optimhire.com after a stop brings the second tab back too. */
+      if (!was && mainLive) { if (!autoGo && run && !lane.on) { run.askedSecond = false; asked = ''; } autoGo = false; }
     }
     if (c.ohAutomationDisabled) { off = c.ohAutomationDisabled.newValue === true; if (off) { userStop = Date.now(); stopLane(); } }
     /* Pause and Resume hold both tabs. */
@@ -588,5 +629,6 @@
       }
     });
   } catch (e) { log('run keeper: ' + ((e && e.message) || e)); }
+  self.__ohLimitOver = function () { limitUntil = 0; later.forEach(function (j) { if (taken) delete taken[j.id]; }); };   // tests
   self.__ohTwoTabsState = function () { return { lane: lane, run: run, counts: { first: run && run.tabs.first ? tally(run.tabs.first) : null, second: run && run.tabs.second ? tally(run.tabs.second) : null } }; };
 })();

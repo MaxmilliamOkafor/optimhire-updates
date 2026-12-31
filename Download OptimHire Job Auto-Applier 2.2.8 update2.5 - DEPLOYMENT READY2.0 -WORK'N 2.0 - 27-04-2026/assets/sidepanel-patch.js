@@ -3300,13 +3300,14 @@
         var c = { submitted: 0, skipped: 0, closed: 0, error: 0 };
         Object.keys(s.jobs || {}).forEach(function (k) { if (c[s.jobs[k]] != null) c[s.jobs[k]]++; });
         var done = c.submitted + c.skipped + c.closed + c.error, of = x[0] === 'first' ? (run.mode === 'batch' && run.total) : s.cap;
-        var name = x[0] === 'second' ? 'ATS tab' : run.mode === 'both' ? 'LinkedIn tab' : run.mode === 'batch' ? 'Your batch' : 'Your run';
+        var name = x[0] === 'second' ? 'ATS tab' : run.mode === 'both' ? (d.ohLiLimit > Date.now() ? 'First tab' : 'LinkedIn tab') : run.mode === 'batch' ? 'Your batch' : 'Your run';
         var now = x[1] && s.now ? s.now.title + (s.now.company ? ' at ' + s.now.company : '') : s.note || (x[1] ? 'Finding the next job…' : 'Stopped');
         el.innerHTML = '<div class="qc-run-top"><span></span><b></b></div><div class="qc-run-tally"></div><div class="qc-two-now"></div>';
         el.querySelector('span').textContent = name; el.querySelector('b').textContent = done + (of ? ' of ' + of : '') + ' done';
         el.querySelector('.qc-run-tally').innerHTML = '<b style="color:var(--qc-ok)">' + c.submitted + ' submitted</b> · <span style="color:var(--qc-warn)">' + c.skipped + ' skipped</span> · ' + c.closed + ' closed' +
           (c.error ? ' · <span style="color:var(--qc-bad)">' + c.error + ' not sent</span>' : '');
         var n = el.querySelector('.qc-two-now'); n.textContent = now; n.title = now;
+        if (x[0] === 'first' && x[1] && s.now && s.note) { var why = document.createElement('div'); why.className = 'qc-run-tally'; why.textContent = s.note; el.appendChild(why); }
       });
       return !!(run && run.tabs && run.tabs.first && (firstOn || Object.keys(run.tabs.first.jobs || {}).length));
     }
@@ -3457,7 +3458,7 @@
           var ind = document.getElementById('oh-qc-indicator');
           if (ind) ind.style.display = d[KEY_ACTIVE] ? '' : 'none';
         });
-        chrome.storage.local.get(['ohHarvestedJobs', RUN_KEY, 'matchingJobCount', 'ohTwoRun', 'ohLane2', 'ohTwoTabs', 'isAutoProcessStartJob',
+        chrome.storage.local.get(['ohHarvestedJobs', RUN_KEY, 'matchingJobCount', 'ohTwoRun', 'ohLane2', 'ohLiLimit', 'ohTwoTabs', 'isAutoProcessStartJob',
                                   'isManuallyStartJob', 'autoApplyState', 'ohAutomationDisabled',
                                   'ohPreferAts', 'ohQueueTier', 'ohTailorCv', 'ohAutoTrigger', KEY_ACTIVE], function (d) {
           try {

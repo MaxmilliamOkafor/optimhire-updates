@@ -33,7 +33,7 @@
     ['backgroundCheck', 'Agree to a background / reference check', ''],
     ['drugTest', 'Agree to a drug screen', ''],
     ['essentialFunctions', 'Can perform the job’s essential functions', 'With or without reasonable accommodation'],
-    ['driversLicence', 'Hold a driving licence', 'Not answered when left on Skip', true],
+    ['driversLicence', 'Hold a driving licence', ''],
     ['clearance', 'Hold a security clearance', ''],
     ['englishFluent', 'Fluent in English', ''],
     ['convicted', 'Have a criminal conviction', ''],
@@ -44,7 +44,7 @@
   var DEFAULTS = {
     noSponsorship: true,
     relocate: true, onsite: true, hybrid: true, remote: true, travel: true, shifts: true, startSoon: true, anyEmploymentType: true, over18: true, backgroundCheck: true, drugTest: true,
-    essentialFunctions: true, driversLicence: null, clearance: false, englishFluent: true, convicted: false,
+    essentialFunctions: true, driversLicence: true, clearance: false, englishFluent: true, convicted: false,
     nonCompete: false, relatives: false, previouslyEmployed: false,
   };
 

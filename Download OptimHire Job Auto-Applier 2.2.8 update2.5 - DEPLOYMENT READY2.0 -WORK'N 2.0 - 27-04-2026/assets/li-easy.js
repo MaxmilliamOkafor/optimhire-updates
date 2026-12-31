@@ -159,6 +159,7 @@
       out.push({ kind: el.tagName === 'SELECT' ? 'select' : list ? 'list' : 'text', el, q, req, wrap: wrap || el.parentElement,
         opts: el.tagName === 'SELECT' ? [...el.options].filter(o => o.value !== '' && !/^(select|choose|please select)( an?)?( option)?\b/i.test(clean(o.text))).map(o => clean(o.text)) : [] });
     }
+    for (const x of out) if (forced.has(key(x.q))) x.req = true;
     return out;
   }
   function isCv(box, radios) {
@@ -278,8 +279,59 @@
   const namedYears = (x) => { const l = key(x.q); return YEARS.test(l) && !GENERAL.test(l); };
   const none = (a) => /^\s*(0+([.,]0+)?\b|no\b|none\b|zero\b|less than (1|one)\b)/i.test(String(a));
   const asked = new Map();
+  /* "How many weeks is your notice period?": your notice period (days, from your OptimHire profile) in the unit asked for. */
+  const UNIT = { day: 1, week: 7, month: 30 };
+  let noticeDays = 30;
+  function notice(x, l) {
+    if (!/\bnotice\b/.test(l) || /^(do|does|are|is|can|have|will|would)\b/.test(l)) return '';
+    if (x.opts && x.opts.length) {
+      for (const o of x.opts) {
+        const t = fold(o), u = (t.match(/\b(day|week|month)s?\b/) || [])[1], n = (t.match(/\d+/g) || []).map(Number);
+        if (!u || !n.length) continue;
+        const near = u === 'week' ? 28 : noticeDays, lo = n[0] * UNIT[u], hi = (n[1] || n[0]) * UNIT[u];
+        if (/less|under|up to|within/.test(t) ? near <= lo : /more|over|\+/.test(t) ? near > lo : near >= lo && near <= hi) return o;
+      }
+      return '';
+    }
+    const u = (l.match(/\b(day|week|month)s?\b/) || [])[1];
+    return u ? String(Math.max(noticeDays ? 1 : 0, u === 'week' ? Math.round(noticeDays / 7.5) : Math.round(noticeDays / UNIT[u]))) : '';
+  }
+  /* The dates of a job or a school LinkedIn already lists but wants completed ("From*", "To*"): month and
+     year from your CV, for that employer or school only. */
+  const DATEBOX = /^(from|to|start date|end date|start|end|month|year|dates?)\b/;
+  const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const word = (t) => ' ' + key(t).replace(/\b(inc|ltd|llc|plc|gmbh|limited|group|corp|corporation|company|co)\b/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  function dateFor(x) {
+    if (!x.el || !DATEBOX.test(key(x.q))) return '';
+    let end = /^(to|end)\b/.test(key(x.q)), entry = null;
+    const h = H().history(), list = (h.work || []).map(w => ({ name: w.company, alt: w.title, s: w.start, e: w.end })).concat((h.education || []).map(e => ({ name: e.school, alt: '', s: e.start, e: e.end })));
+    for (let b = x.el.parentElement, i = 0; b && i < 14 && !entry; b = b.parentElement, i++) {
+      if (b.matches(DIALOG)) break;
+      const text = [...b.querySelectorAll('input,textarea')].map(e => e.type === 'text' || e.type === 'search' || e.tagName === 'TEXTAREA' ? e.value : '').join(' | ') + ' | ' + [...b.querySelectorAll('h3,h4,p,span')].map(e => e.children.length ? '' : e.textContent).join(' | ');
+      const t = word(text), hits = list.filter(w => word(w.name).trim().length > 2 && t.includes(word(w.name)));
+      if (new Set(hits.map(w => word(w.name))).size > 1) break;                      // more than one employer in here: not told which
+      if (hits.length === 1) entry = hits[0]; else if (hits.length) entry = hits.find(w => w.alt && t.includes(word(w.alt)));
+    }
+    const ym = entry && String((end ? entry.e : entry.s) || '').match(/^(\d{4})-(\d{2})/);
+    if (!ym) return '';
+    const m = Number(ym[2]), name = MONTHS[m - 1];
+    if (x.opts && x.opts.length) {
+      return x.opts.find(o => fold(o) === name || fold(o) === name.slice(0, 3)) || x.opts.find(o => clean(o) === ym[1]) || '';
+    }
+    const ph = fold(x.el.placeholder) + ' ' + fold(x.wrap && x.wrap.textContent);
+    return x.el.type === 'month' ? ym[0] : x.el.type === 'date' ? ym[0] + '-01' : /mm\/dd\/yyyy/.test(ph) ? `${ym[2]}/01/${ym[1]}` : /dd\/mm\/yyyy/.test(ph) ? `01/${ym[2]}/${ym[1]}` : /mm\/yyyy/.test(ph) ? `${ym[2]}/${ym[1]}` : '';
+  }
+  /* Asked for as "optional", then refused when left empty: required from then on. */
+  const forced = new Set();
+  const PRIVACY = /\b(personal (data|information)|data (protection|processing)|privacy|gdpr|terms)\b/;
   async function ownAnswer(x) {
     const l = key(x.q), h = H();
+    const when = dateFor(x); if (when) return when;
+    const free = notice(x, l); if (free) return free;
+    if (x.kind === 'text' && /\b(visa|work permit|residence permit)\b.*\bexpir|\bexpir\w*\b.*\b(visa|permit)\b/.test(l) && x.el.type === 'text' && !/yyyy/.test(fold(x.el.placeholder))) return 'N/A';
+    if (x.req && x.opts && x.opts.length && CONSENT.test(l) && PRIVACY.test(l) && !OPT_IN.test(l)) {
+      const yes = x.opts.find(o => /^(yes|i (agree|consent|accept|acknowledge|confirm|have read)|agree|accept)\b/.test(fold(o)) && !/\b(not|don.?t)\b/.test(fold(o))); if (yes) return yes;
+    }
     if (NOT_GIVEN.test(l)) return '';
     if (x.opts && x.opts.length && EEO.test(l) && !/\bexperience\b/.test(l)) return x.opts.find(o => DECLINE.test(fold(o))) || '';
     if (x.opts && x.opts.length && /^(what is your |your )?(gender|sex)( identity)?\b/.test(l)) return 'Male';
@@ -317,6 +369,7 @@
 
   async function fillPage(dlg, app) {
     const xs = questions(dlg), open = [];
+    noticeDays = Number(((app || {}).seeker || {}).notice_period_in_days) || 30;
     let n = 0;
     for (const x of xs) {
       if (x.kind === 'cv') { await pickCv(x); continue; }
@@ -401,7 +454,16 @@
       note(76, 'Starting your application');
       if (b.tagName === 'A' && b.target && b.target !== '_self') b.target = '_self';
       act(() => b.click());
-      dlg = await until(findDialog, 9000);
+      let past = false;
+      dlg = await until(() => {
+        const d = findDialog() || (h.limit() && 'limit');
+        if (d || past) return d;
+        /* LinkedIn's safety reminder in between: "Continue applying". */
+        const c = qsa(DIALOG).filter(shown).flatMap(w => [...w.querySelectorAll('button,a,[role="button"]')]).find(e => shown(e) && !dead(e) && /^continue (applying|to application|to apply)$/.test(words(e)));
+        if (c) { past = true; act(() => c.click()); }
+        return null;
+      }, 9000);
+      if (dlg === 'limit') { done = id; LOG("LinkedIn's daily Easy Apply limit is reached"); return; }     // the background goes on elsewhere (two-tabs.js)
       if (!dlg) { if (n >= 2) await skip('the Easy Apply window did not open'); return; }
     }
     owning = true;
@@ -433,6 +495,15 @@
       if (moved === 'moved') { await sleep(300); continue; }
       if (moved === 'closed') { LOG('the window closed without a confirmation'); return; }
       const tried = fixed.get(sig) || 0;
+      /* LinkedIn wants an answer in a box it had not marked: put that right and go on. */
+      if (moved === 'refused') {
+        const d = findDialog(); let learnt = 0;
+        if (d) for (const e of errors(d)) {
+          const x = questions(d).find(q => q.wrap && e.wrap && (q.wrap === e.wrap || q.wrap.contains(e.wrap) || e.wrap.contains(q.wrap)) && empty(q));
+          if (x && x.q && !forced.has(key(x.q))) { forced.add(key(x.q)); learnt++; }
+        }
+        if (learnt) { LOG(`LinkedIn asks for ${learnt} more answer(s)`); continue; }
+      }
       if (tried < (moved === 'refused' ? 1 : b.kind === 'submit' ? 0 : 2)) {   // LinkedIn refused a value and says why: put that one right, once
         fixed.set(sig, tried + 1);
         dlg = findDialog();
@@ -464,13 +535,13 @@
   async function tick() {
     if (running || !H()) return;
     const id = jobId();
-    if (id !== lastJob) { lastJob = id; since = Date.now(); owning = false; }
+    if (id !== lastJob) { lastJob = id; since = Date.now(); owning = false; forced.clear(); }
     if (!id || done === id || Date.now() - since < 1200) return;
     running = true;
     try { if (await go() && !H().lazy()) await apply(); }
     catch (e) { LOG('error: ' + (e && e.message)); }
     finally { running = false; if (!findDialog()) owning = false; }
   }
-  window.__ohLi = { owns: () => owning || running, questions, findDialog, errors };
+  window.__ohLi = { ownAnswer, owns: () => owning || running, questions, findDialog, errors };
   setInterval(tick, 700);
 })();
